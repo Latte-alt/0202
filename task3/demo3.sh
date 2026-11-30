@@ -25,7 +25,7 @@ OK=0; FAIL=0
 log() { printf '\033[1;32m[+] %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m[!] %s\033[0m\n' "$*" >&2; }
 die() { warn "$*"; exit 1; }
-trap 'rc=$?; printf "[FAIL] line %s, exit %s\n" "$LINENO" "$rc" >&2; exit "$rc"' ERR
+trap 'rc=$?; printf "[FAIL] %s: line %s, exit %s, command: %s\n" "${FUNCNAME[0]:-main}" "$LINENO" "$rc" "$BASH_COMMAND" >&2; exit "$rc"' ERR
 pkg() { if (( APT_DONE == 0 )); then apt-get update </dev/null; APT_DONE=1; fi; apt-get install -y "$@" </dev/null; }
 need() { command -v "$1" >/dev/null || pkg "${@:2}"; }
 resolve() { getent ahostsv4 "$1.$DOMAIN" | awk '$1 !~ /^127\./ && !seen++ {print $1}' || :; }
@@ -136,7 +136,7 @@ isp_proxy() {
 # 4. Root CA on HQ-SRV. Two distinct leaf certs for nginx virtual web servers.
 hq_srv_ca() {
   need openssl openssl
-  local backup host
+  local backup host authority
   if [[ ${RESET_DEMO3_CA:-0} == 1 && -d $CA ]]; then
     backup=$(mktemp -d /root/demo3-ca.backup.XXXXXX)
     rmdir "$backup"
@@ -164,10 +164,17 @@ CONF
   chmod 600 "$CA/ca.key"
   openssl verify -check_ss_sig -CAfile "$CA/ca.crt" "$CA/ca.crt"
   [[ $(openssl x509 -in "$CA/ca.crt" -pubkey -noout) == "$(openssl pkey -in "$CA/ca.key" -pubout)" ]] || die 'Root CA key/certificate mismatch'
+  # Older lab CAs may lack a subject key identifier. Use issuer+serial in that case.
+  authority='issuer:always'
+  if openssl x509 -in "$CA/ca.crt" -noout -ext subjectKeyIdentifier | grep -q 'Subject Key Identifier'; then
+    authority='keyid:always,issuer'
+  fi
   for host in "$WEB" "$DOCKER"; do
     if [[ ! -s $CA/$host.key ]]; then openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$CA/$host.key"; fi
     chmod 600 "$CA/$host.key"
-    if [[ -s $CA/$host.crt ]] && openssl verify -purpose sslserver -CAfile "$CA/ca.crt" -verify_hostname "$host" "$CA/$host.crt" >/dev/null 2>&1 && openssl x509 -in "$CA/$host.crt" -checkend 86400 -noout >/dev/null; then continue; fi
+    if [[ -s $CA/$host.crt ]] && openssl verify -purpose sslserver -CAfile "$CA/ca.crt" -verify_hostname "$host" "$CA/$host.crt" >/dev/null 2>&1 && openssl x509 -in "$CA/$host.crt" -checkend 86400 -noout >/dev/null; then
+      if [[ $(openssl x509 -in "$CA/$host.crt" -pubkey -noout) == "$(openssl pkey -in "$CA/$host.key" -pubout)" ]]; then continue; fi
+    fi
     openssl req -new -config "$CA/ca.cnf" -key "$CA/$host.key" -subj "/CN=$host" -out "$CA/$host.csr"
     cat > "$CA/$host.ext" <<EXT
 [server_ext]
@@ -175,7 +182,7 @@ basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
 subjectKeyIdentifier=hash
-authorityKeyIdentifier=keyid:always,issuer
+authorityKeyIdentifier=$authority
 subjectAltName=DNS:$host
 EXT
     openssl x509 -req -in "$CA/$host.csr" -CA "$CA/ca.crt" -CAkey "$CA/ca.key" -CAcreateserial -days 30 -sha256 -extfile "$CA/$host.ext" -extensions server_ext -out "$CA/$host.crt"
@@ -406,7 +413,7 @@ main() {
     case "$ROLE" in
       hq-srv) run_step ca; run_step atop; run_step cups; run_step fail2ban;;
       br-srv) run_step import; run_step ansible;;
-      isp) run_step proxy; run_step https;;
+      isp) run_step https;;
       hq-cli) run_step trust; run_step cups;;
     esac
   else run_step "$STEP"; fi
