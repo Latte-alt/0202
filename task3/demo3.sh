@@ -135,27 +135,51 @@ isp_proxy() {
 }
 # 4. Root CA on HQ-SRV. Two distinct leaf certs for nginx virtual web servers.
 hq_srv_ca() {
-  need openssl openssl; install -d -m 700 "$CA"
-  if [[ ! -e $CA/ca.key && ! -e $CA/ca.crt ]]; then
-    openssl req -new -x509 -newkey rsa:3072 -nodes -sha256 -days 3650 -subj "/CN=AU-TEAM Root CA" \
-      -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$CA/ca.key" -out "$CA/ca.crt"
+  need openssl openssl
+  local backup host
+  if [[ ${RESET_DEMO3_CA:-0} == 1 && -d $CA ]]; then
+    backup=$(mktemp -d /root/demo3-ca.backup.XXXXXX)
+    rmdir "$backup"
+    mv "$CA" "$backup"
+    warn "Previous CA archived at $backup; if already deployed, rerun ISP HTTPS and HQ-CLI trust."
   fi
-  [[ -s $CA/ca.key && -s $CA/ca.crt ]] || die 'CA key/cert incomplete; do not overwrite existing CA'
+  install -d -m 700 "$CA"
+  # Explicit configuration: do not inherit distribution-specific certificate extensions.
+  cat > "$CA/ca.cnf" <<'CONF'
+[req]
+distinguished_name=dn
+prompt=no
+[dn]
+CN=AU-TEAM Root CA
+[ca_ext]
+basicConstraints=critical,CA:TRUE
+keyUsage=critical,keyCertSign,cRLSign
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid:always
+CONF
+  if [[ ! -e $CA/ca.key && ! -e $CA/ca.crt ]]; then
+    openssl req -new -x509 -newkey rsa:3072 -nodes -sha256 -days 3650 -config "$CA/ca.cnf" -extensions ca_ext -keyout "$CA/ca.key" -out "$CA/ca.crt"
+  fi
+  [[ -s $CA/ca.key && -s $CA/ca.crt ]] || die 'CA key/cert incomplete; RESET_DEMO3_CA=1 archives and recreates CA when appropriate'
   chmod 600 "$CA/ca.key"
-  local host
+  openssl verify -check_ss_sig -CAfile "$CA/ca.crt" "$CA/ca.crt"
+  [[ $(openssl x509 -in "$CA/ca.crt" -pubkey -noout) == "$(openssl pkey -in "$CA/ca.key" -pubout)" ]] || die 'Root CA key/certificate mismatch'
   for host in "$WEB" "$DOCKER"; do
     if [[ ! -s $CA/$host.key ]]; then openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$CA/$host.key"; fi
     chmod 600 "$CA/$host.key"
-    if [[ -s $CA/$host.crt ]] && openssl verify -CAfile "$CA/ca.crt" -verify_hostname "$host" "$CA/$host.crt" >/dev/null && openssl x509 -in "$CA/$host.crt" -checkend 86400 -noout >/dev/null; then continue; fi
-    openssl req -new -key "$CA/$host.key" -subj "/CN=$host" -out "$CA/$host.csr"
+    if [[ -s $CA/$host.crt ]] && openssl verify -purpose sslserver -CAfile "$CA/ca.crt" -verify_hostname "$host" "$CA/$host.crt" >/dev/null 2>&1 && openssl x509 -in "$CA/$host.crt" -checkend 86400 -noout >/dev/null; then continue; fi
+    openssl req -new -config "$CA/ca.cnf" -key "$CA/$host.key" -subj "/CN=$host" -out "$CA/$host.csr"
     cat > "$CA/$host.ext" <<EXT
+[server_ext]
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid:always,issuer
 subjectAltName=DNS:$host
 EXT
-    openssl x509 -req -in "$CA/$host.csr" -CA "$CA/ca.crt" -CAkey "$CA/ca.key" -CAcreateserial -days 30 -sha256 -extfile "$CA/$host.ext" -out "$CA/$host.crt"
-    openssl verify -CAfile "$CA/ca.crt" -verify_hostname "$host" "$CA/$host.crt"
+    openssl x509 -req -in "$CA/$host.csr" -CA "$CA/ca.crt" -CAkey "$CA/ca.key" -CAcreateserial -days 30 -sha256 -extfile "$CA/$host.ext" -extensions server_ext -out "$CA/$host.crt"
+    openssl verify -purpose sslserver -CAfile "$CA/ca.crt" -verify_hostname "$host" "$CA/$host.crt"
   done
   log 'Root CA stays on HQ-SRV. Leaf certs valid 30 days; RSA/SHA256 (GOST is recommended, not mandatory).'
 }
