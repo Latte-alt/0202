@@ -1,5 +1,43 @@
 # Демоэкзамен 09.02.06 — задание 1 за 60 минут
 
+## Задание 3 — команды для копирования
+
+На готовом стенде задания 2, под root (`su -`). Подключить Additional.iso к BR-SRV. Сделать снимки ВМ и ознакомиться со [скриптом](task3/demo3.sh). Запускать по порядку, каждую команду на указанной машине.
+
+**1. HQ-SRV**
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) hq-srv 3
+```
+
+**2. BR-SRV — импорт пользователей**
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) br-srv import
+```
+
+**3. ISP**
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) isp 3
+```
+
+**4. HQ-CLI**
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) hq-cli 3
+```
+
+**5. BR-SRV — Ansible**
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) br-srv ansible
+```
+
+[Полная инструкция задания 3, проверки и Кибер Бэкап](task3/README.md). Скрипт проверен синтаксически, но не испытан на ВМ; пункт 9 требует ручной настройки.
+
+---
+
 **Ручная настройка ALT Linux + EcoRouter + Proxmox. Без `demo.sh`. Цель — понять и запомнить команды, а не копировать сложные скрипты.**
 
 > Назначение: учебный стенд, соответствующий образцу КИМ 1-2027, задание 1. В методичке на это задание отведён **1 час**. Команды собраны так, чтобы не открывать редактор десятки раз и не перезапускать сеть на каждом шаге. Быстро — не значит пропускать проверки.
