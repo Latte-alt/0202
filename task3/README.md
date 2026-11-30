@@ -11,6 +11,42 @@
 
 ## 2. Быстрый запуск
 
+### Запуск напрямую из GitHub
+
+На каждой машине войти под root (`su -`) и выполнить соответствующую команду. При работающем интернете скачивать скрипт вручную не нужно. Перед запуском на учебном стенде проверьте содержимое скрипта и сделайте снимки ВМ.
+
+**HQ-SRV**
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) hq-srv 3
+```
+
+**BR-SRV — импорт**
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) br-srv import
+```
+
+**ISP**
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) isp 3
+```
+
+**HQ-CLI**
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) hq-cli 3
+```
+
+**BR-SRV — Ansible**
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) br-srv ansible
+```
+
+### Запуск из локального файла
+
 | Порядок | Машина | Команда | Пункт |
 |---|---|---|---|
 | 1 | HQ-SRV | `bash demo3.sh hq-srv 3` | 4, 5, 6, 8 |
