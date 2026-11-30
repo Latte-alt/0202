@@ -64,14 +64,71 @@ br_srv_import() {
   install -m 700 "$s" "$d/import.sh"; install -m 600 "$c" "$d/users.csv"
   # Normalize Windows text formatting only in the working copy.
   LC_ALL=C sed -i '1s/^\xEF\xBB\xBF//; s/\r$//' "$d/import.sh"
-  if ! bash -n "$d/import.sh"; then
-    warn "Syntax error in import.sh after normalization. Import has not started."
-    warn "Inspect locally: nl -ba $d/import.sh"
-    exit 2
+  if bash -n "$d/import.sh" 2>"$d/syntax.log"; then
+    (cd "$d"; if [[ ${IMPORT_MODE:-arg} == noarg ]]; then bash ./import.sh; else bash ./import.sh "$d/users.csv"; fi) > "$d/import.log" 2>&1 || die "Import failed: see $d/import.log"
+  else
+    warn 'В import.sh ошибка синтаксиса. Импорт по заголовкам users.csv.'
+    python3 - "$d/users.csv" <<'PY'
+import csv
+import subprocess
+import sys
+
+aliases = {
+    "login": "login username samaccountname userlogin логин имяпользователя",
+    "password": "password passwd pass пароль",
+    "given-name": "givenname firstname имя",
+    "surname": "surname lastname familyname фамилия",
+    "initials": "initials инициалы",
+    "mail-address": "mail email emailaddress почта",
+    "department": "department отдел подразделение",
+    "job-title": "title jobtitle должность",
+    "company": "company компания",
+    "description": "description описание",
+    "telephone-number": "telephonenumber phone телефон",
+}
+fields = {alias: field for field, names in aliases.items() for alias in names.split()}
+def stop(message):
+    sys.exit("Импорт CSV: " + message)
+
+with open(sys.argv[1], encoding="utf-8-sig", newline="") as source:
+    header = source.readline()
+    source.seek(0)
+    dialect = csv.Sniffer().sniff(header, delimiters=",;\t")
+    reader = csv.reader(source, dialect)
+    columns = []
+    for name in next(reader):
+        key = "".join(c for c in name.casefold() if c.isalnum())
+        if key not in fields:
+            stop("неизвестный заголовок: " + name)
+        columns.append(fields[key])
+    if len(columns) != len(set(columns)) or not {"login", "password"} <= set(columns):
+        stop("нужны отдельные однозначные колонки логина и пароля")
+    users = {}
+    for row in reader:
+        if not any(row):
+            continue
+        if len(row) != len(columns):
+            stop(f"строка {reader.line_num}: неверное число полей")
+        data = dict(zip(columns, row))
+        login = data.pop("login").strip()
+        password = data.pop("password")
+        if not login or login.startswith("-") or not password or login.casefold() in users:
+            stop(f"строка {reader.line_num}: проверь логин и пароль")
+        users[login.casefold()] = (login, password, data)
+if not users:
+    stop("файл пуст")
+existing = subprocess.check_output(["samba-tool", "user", "list"], text=True).casefold().splitlines()
+conflicts = set(users).intersection(existing)
+if conflicts:
+    stop("в домене уже есть логины из CSV: " + ", ".join(sorted(conflicts)))
+for login, password, data in users.values():
+    options = [f"--{key}={value}" for key, value in data.items() if value]
+    result = subprocess.run(["samba-tool", "user", "create", *options, "--", login, password])
+    if result.returncode:
+        stop("ошибка создания " + login)
+print(f"Создано пользователей: {len(users)}")
+PY
   fi
-  log 'Running original import.sh; source users.csv (contents not written to log)'
-  # Both a relative users.csv and its absolute path are available. Set IMPORT_MODE=noarg for a no-argument script.
-  (cd "$d"; if [[ ${IMPORT_MODE:-arg} == noarg ]]; then bash ./import.sh; else bash ./import.sh "$d/users.csv"; fi) > "$d/import.log" 2>&1 || die "Import failed: see $d/import.log (may contain passwords)"
   samba-tool user list
   printf '%s\n' "$hash" > "$STATE/import.sha"
   warn 'Verify that imported CSV accounts have correct attributes and can log in on HQ-CLI; script exit status alone is not proof.'
