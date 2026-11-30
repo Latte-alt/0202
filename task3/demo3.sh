@@ -62,7 +62,13 @@ br_srv_import() {
   if [[ -f $STATE/import.sha && $(cat "$STATE/import.sha") == "$hash" && ${FORCE_IMPORT:-0} != 1 ]]; then log 'Same source already imported; FORCE_IMPORT=1 to repeat'; return; fi
   d=/root/demo3-import; install -d -m 700 "$d" "$STATE"
   install -m 700 "$s" "$d/import.sh"; install -m 600 "$c" "$d/users.csv"
-  bash -n "$d/import.sh"
+  # Normalize Windows text formatting only in the working copy.
+  LC_ALL=C sed -i '1s/^\xEF\xBB\xBF//; s/\r$//' "$d/import.sh"
+  if ! bash -n "$d/import.sh"; then
+    warn "Syntax error in import.sh after normalization. Import has not started."
+    warn "Inspect locally: nl -ba $d/import.sh"
+    exit 2
+  fi
   log 'Running original import.sh; source users.csv (contents not written to log)'
   # Both a relative users.csv and its absolute path are available. Set IMPORT_MODE=noarg for a no-argument script.
   (cd "$d"; if [[ ${IMPORT_MODE:-arg} == noarg ]]; then bash ./import.sh; else bash ./import.sh "$d/users.csv"; fi) > "$d/import.log" 2>&1 || die "Import failed: see $d/import.log (may contain passwords)"
