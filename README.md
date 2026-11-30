@@ -4,17 +4,9 @@
 
 ## Шаг 1. Подготовь четыре машины
 
-На BR-SRV подключи Additional.iso через Proxmox → BR-SRV → Оборудование → CD/DVD → выбрать ISO. Внутри должны быть import.sh, users.csv и каталог playbook. На каждой из четырёх машин войди под root и скачай свежую копию скрипта. Особенно важно обновить её на HQ-SRV после прежней ошибки.
+На BR-SRV подключи Additional.iso через Proxmox → BR-SRV → Оборудование → CD/DVD → выбрать ISO. Внутри должны быть import.sh, users.csv и каталог playbook. Команды запуска выполняй под root. Каждая строка запуска сама получает актуальный скрипт из GitHub.
 
-```bash
-su -
-```
-
-```bash
-curl -fL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash -n /root/demo3.sh
-```
-
-Продолжай после успешной загрузки. На ISP проверь пробросы из задания 2:
+На ISP проверь пробросы из задания 2:
 
 ```bash
 curl -I http://172.16.1.2:8080
@@ -26,13 +18,13 @@ curl -I http://172.16.2.2:8080
 ## Шаг 2. HQ-SRV — центр сертификации, мониторинг, принтер и защита SSH
 
 ```bash
-bash /root/demo3.sh hq-srv 3
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh hq-srv 3
 ```
 
 Скрипт выпускает сертификаты обоих сайтов на 30 дней, включает сбор atop каждые 420 секунд, публикует очередь PDF и настраивает блокировку после трёх ошибок входа на 60 секунд. Проверь:
 
 ```bash
-bash /root/demo3.sh hq-srv check
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh hq-srv check
 ```
 
 Если снова появился FAIL, посмотри последние строки:
@@ -46,7 +38,7 @@ tail -n 25 /root/demo_hq-srv_task3.log
 ## Шаг 3. BR-SRV — импорт пользователей с ISO
 
 ```bash
-bash /root/demo3.sh br-srv import
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh br-srv import
 samba-tool user list
 ```
 
@@ -55,7 +47,7 @@ samba-tool user list
 ## Шаг 4. ISP — оба сайта через HTTPS
 
 ```bash
-bash /root/demo3.sh isp 3 && bash /root/demo3.sh isp check
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh isp 3 && bash /root/demo3.sh isp check
 ```
 
 ISP получает сертификаты с HQ-SRV через SSH на порту 2027 и запускает nginx. Для web ожидается запрос пароля, для docker — ответ приложения. Если SSH сообщает об ошибке доступа, на ISP проверь `ssh -p 2027 sshuser@172.16.1.2`, а после входа — `sudo -n true`. Обе команды должны завершиться успешно.
@@ -63,7 +55,7 @@ ISP получает сертификаты с HQ-SRV через SSH на пор
 ## Шаг 5. HQ-CLI — доверие сайтам и печать
 
 ```bash
-bash /root/demo3.sh hq-cli 3 && bash /root/demo3.sh hq-cli check
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh hq-cli 3 && bash /root/demo3.sh hq-cli check
 ```
 
 1. Перезапусти браузер и открой `https://web.au-team.irpo`. Введи логин `WEB` и пароль `P@ssw0rd`. Должно открыться приложение HQ-SRV.
@@ -73,7 +65,7 @@ bash /root/demo3.sh hq-cli 3 && bash /root/demo3.sh hq-cli check
 ## Шаг 6. BR-SRV — инвентаризация
 
 ```bash
-bash /root/demo3.sh br-srv ansible && bash /root/demo3.sh br-srv check
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh br-srv ansible && bash /root/demo3.sh br-srv check
 cat /etc/ansible/PC-INFO/*.yml
 ```
 
@@ -85,7 +77,7 @@ cat /etc/ansible/PC-INFO/*.yml
 2. Установи сервер управления и агент:
 
 ```bash
-BACKUP_INSTALLER=/root/CyberBackup_18_64-bit.x86_64 bash /root/demo3.sh hq-srv backup
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && BACKUP_INSTALLER=/root/CyberBackup_18_64-bit.x86_64 bash /root/demo3.sh hq-srv backup
 ```
 
 3. С HQ-CLI открой в браузере `https://192.168.0.2:9877` (если адрес HQ-SRV отличается, подставь свой). Войди как администратор сервера управления. Проверь, что лицензия активна и HQ-SRV появился в устройствах.
@@ -113,7 +105,7 @@ grep -qxF irpoadmin /etc/security/acronisagent.conf || echo irpoadmin >> /etc/se
 1. Запусти в терминале HQ-CLI:
 
 ```bash
-BACKUP_INSTALLER=/root/CyberBackup_18_64-bit.x86_64 bash /root/demo3.sh hq-cli backup
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && BACKUP_INSTALLER=/root/CyberBackup_18_64-bit.x86_64 bash /root/demo3.sh hq-cli backup
 ```
 
 2. Скрипт создаст каталог `/backup` и откроет установщик. Выбери **Узел хранения** и **Агент для Linux**. Сервер управления уже установлен на HQ-SRV.
