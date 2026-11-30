@@ -6,7 +6,7 @@
 
 - Задание 2 должно быть выполнено: Samba DC на BR-SRV, HQ-CLI в домене, оба сайта, DNS, пробросы портов 8080 и 2027, Ansible и доступ sshuser с sudo без пароля на HQ-SRV.
 - Подключить Additional.iso к BR-SRV. В нём должны быть оригинальные import.sh, users.csv и папка playbook. Содержимое ISO не предоставлено автору скрипта; интерфейс импорта и результаты плейбука надо сверить с реальными файлами.
-- Скопировать demo3.sh на ISP, HQ-SRV, BR-SRV, HQ-CLI (например, флешкой или scp). Выполнять команды в каталоге, где лежит скрипт, под root (`su -`). Желательно сделать снимки ВМ перед настройкой.
+- Выполняй команды быстрого запуска под root на указанной машине.
 - Если имя машины отличается от роли, скрипт остановится. Только после проверки машины можно добавить `ALLOW_ROLE_MISMATCH=1`.
 
 ## 2. Быстрый запуск
@@ -18,42 +18,32 @@
 **HQ-SRV**
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) hq-srv 3
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh hq-srv 3
 ```
 
 **BR-SRV — импорт**
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) br-srv import
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh br-srv import
 ```
 
 **ISP**
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) isp 3
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh isp 3
 ```
 
 **HQ-CLI**
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) hq-cli 3
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh hq-cli 3
 ```
 
 **BR-SRV — Ansible**
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Latte-alt/0202/main/task3/demo3.sh) br-srv ansible
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh br-srv ansible
 ```
-
-### Запуск из локального файла
-
-| Порядок | Машина | Команда | Пункт |
-|---|---|---|---|
-| 1 | HQ-SRV | `bash demo3.sh hq-srv 3` | 4, 5, 6, 8 |
-| 2 | BR-SRV | `bash demo3.sh br-srv import` | 1 |
-| 3 | ISP | `bash demo3.sh isp 3` | 2, 3, 4 |
-| 4 | HQ-CLI | `bash demo3.sh hq-cli 3` | 4, 6 |
-| 5 | BR-SRV | `bash demo3.sh br-srv ansible` | 7 |
 
 Пункт 9 выполняется отдельно (см. ниже). Если всё лежит на готовом стенде и сеть работает, можно использовать `bash demo3.sh br-srv 3` вместо отдельных команд импорта и Ansible после настройки HQ-CLI.
 
