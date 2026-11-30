@@ -1,0 +1,401 @@
+#!/bin/bash
+# ALT Linux 11.1, demo0202, task 3. Usage: bash demo3.sh <role> <step>
+set -Eeuo pipefail
+umask 077
+DOMAIN=${DOMAIN:-au-team.irpo}
+PASS=${PASS:-P@ssw0rd}
+ISO=${ISO:-/mnt/add}
+HQ_RTR_WAN=${HQ_RTR_WAN:-172.16.1.2}
+BR_RTR_WAN=${BR_RTR_WAN:-172.16.2.2}
+ISP_HQ=${ISP_HQ:-172.16.1.1}
+ISP_BR=${ISP_BR:-172.16.2.1}
+HQ_SRV=${T3_HQ_SRV:-${T2_HQ_SRV:-192.168.0.2}}
+BR_SRV=${T3_BR_SRV:-${T2_BR_SRV:-192.168.4.2}}
+HQ_CLI=${T3_HQ_CLI:-${T2_HQ_CLI:-192.168.1.4}}
+SSH_PORT=${SSH_PORT:-2027}
+SSH_USER=${SSH_USER:-sshuser}
+CA=/root/demo3-ca
+TLS=/etc/nginx/demo3-tls
+WEB=web.$DOMAIN
+DOCKER=docker.$DOMAIN
+STATE=/var/lib/demo3
+QUEUE=${QUEUE:-PDF}
+APT_DONE=0
+OK=0; FAIL=0
+log() { printf '\033[1;32m[+] %s\033[0m\n' "$*"; }
+warn() { printf '\033[1;33m[!] %s\033[0m\n' "$*" >&2; }
+die() { warn "$*"; exit 1; }
+trap 'rc=$?; printf "[FAIL] line %s, exit %s\n" "$LINENO" "$rc" >&2; exit "$rc"' ERR
+pkg() { if (( APT_DONE == 0 )); then apt-get update </dev/null; APT_DONE=1; fi; apt-get install -y "$@" </dev/null; }
+need() { command -v "$1" >/dev/null || pkg "${@:2}"; }
+resolve() { getent ahostsv4 "$1.$DOMAIN" | awk '$1 !~ /^127\./ && !seen++ {print $1}' || :; }
+plan() {
+  local v
+  if [[ -z ${T3_HQ_SRV:-${T2_HQ_SRV:-}} ]]; then v=$(resolve hq-srv); HQ_SRV=${v:-$HQ_SRV}; fi
+  if [[ -z ${T3_BR_SRV:-${T2_BR_SRV:-}} ]]; then v=$(resolve br-srv); BR_SRV=${v:-$BR_SRV}; fi
+  if [[ -z ${T3_HQ_CLI:-${T2_HQ_CLI:-}} ]]; then v=$(resolve hq-cli); HQ_CLI=${v:-$HQ_CLI}; fi
+  log "HQ-SRV=$HQ_SRV BR-SRV=$BR_SRV HQ-CLI=$HQ_CLI; HQ-RTR=$HQ_RTR_WAN BR-RTR=$BR_RTR_WAN"
+}
+chk() { local desc=$1; shift; if "$@" >/dev/null 2>&1; then printf '[OK] %s\n' "$desc"; OK=$((OK+1)); else printf '[FAIL] %s\n' "$desc"; FAIL=$((FAIL+1)); fi; }
+summary() { printf '\nOK=%s FAIL=%s\n' "$OK" "$FAIL"; (( FAIL == 0 )); }
+firstfile() { find "$1" -maxdepth 5 -type f -iname "$2" -print -quit; }
+mount_iso() {
+  local d
+  mkdir -p "$ISO"
+  if mountpoint -q "$ISO" || [[ -f $ISO/import.sh || -d $ISO/playbook ]]; then return; fi
+  for d in /dev/sr0 /dev/sr1 /dev/sr2; do
+    [[ -b $d ]] || continue
+    mount -o ro "$d" "$ISO" 2>/dev/null || continue
+    if [[ -f $ISO/import.sh || -d $ISO/playbook ]] || [[ -n $(firstfile "$ISO" 'CyberBackup*.x86_64') ]]; then return; fi
+    umount "$ISO"
+  done
+  die 'Additional.iso not found. Attach ISO or set ISO=/path.'
+}
+# 1. Use the exact supplied script and CSV. Do not guess CSV fields/passwords.
+br_srv_import() {
+  mount_iso
+  local s c d hash
+  s=$(firstfile "$ISO" import.sh); c=$(firstfile "$ISO" users.csv)
+  [[ -n $s && -n $c ]] || die 'import.sh / users.csv missing'
+  command -v samba-tool >/dev/null || die 'Samba DC must already be configured on BR-SRV'
+  hash=$(sha256sum "$s" "$c" | sha256sum | cut -d' ' -f1)
+  if [[ -f $STATE/import.sha && $(cat "$STATE/import.sha") == "$hash" && ${FORCE_IMPORT:-0} != 1 ]]; then log 'Same source already imported; FORCE_IMPORT=1 to repeat'; return; fi
+  d=/root/demo3-import; install -d -m 700 "$d" "$STATE"
+  install -m 700 "$s" "$d/import.sh"; install -m 600 "$c" "$d/users.csv"
+  bash -n "$d/import.sh"
+  log 'Running original import.sh; source users.csv (contents not written to log)'
+  # Both a relative users.csv and its absolute path are available. Set IMPORT_MODE=noarg for a no-argument script.
+  (cd "$d"; if [[ ${IMPORT_MODE:-arg} == noarg ]]; then bash ./import.sh; else bash ./import.sh "$d/users.csv"; fi) > "$d/import.log" 2>&1 || die "Import failed: see $d/import.log (may contain passwords)"
+  samba-tool user list
+  printf '%s\n' "$hash" > "$STATE/import.sha"
+  warn 'Verify that imported CSV accounts have correct attributes and can log in on HQ-CLI; script exit status alone is not proof.'
+}
+# 2/3. Reverse proxy via the port forwarding established in task 2.
+nginx_site() {
+  local f=/etc/nginx/sites-available.d/demo3.conf
+  mkdir -p /etc/nginx/sites-available.d /etc/nginx/sites-enabled.d
+  if ! grep -q 'sites-enabled.d/' /etc/nginx/nginx.conf; then die 'Unexpected nginx layout. Check nginx.conf include directives.'; fi
+  printf '%s\n' "$f"
+}
+proxy_body() {
+  local target=$1 auth=$2
+  if [[ $auth == yes ]]; then cat <<'NG'
+        auth_basic "WEB";
+        auth_basic_user_file /etc/nginx/demo3.htpasswd;
+        proxy_set_header Authorization "";
+NG
+  fi
+  cat <<NG
+        proxy_pass http://$target;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+NG
+}
+write_proxy() {
+  local mode=$1 f host target auth listen tmp old
+  f=$(nginx_site); tmp=$(mktemp); old=$(mktemp)
+  [[ ! -f $f ]] || cp "$f" "$old"
+  for host in "$WEB" "$DOCKER"; do
+    if [[ $host == "$WEB" ]]; then target=${WEB_UPSTREAM:-$HQ_RTR_WAN:8080}; auth=yes; else target=${DOCKER_UPSTREAM:-$BR_RTR_WAN:8080}; auth=no; fi
+    if [[ $mode == https ]]; then
+      cat >> "$tmp" <<NG
+server {
+    listen 80;
+    server_name $host;
+    return 301 https://\$host\$request_uri;
+}
+NG
+      listen='443 ssl'
+    else listen=80; fi
+    {
+      printf 'server {\n    listen %s;\n    server_name %s;\n' "$listen" "$host"
+      if [[ $mode == https ]]; then printf '    ssl_certificate %s/%s.crt;\n    ssl_certificate_key %s/%s.key;\n    ssl_protocols TLSv1.2 TLSv1.3;\n' "$TLS" "$host" "$TLS" "$host"; fi
+      printf '    location / {\n'; proxy_body "$target" "$auth"; printf '    }\n}\n'
+    } >> "$tmp"
+  done
+  install -m 644 "$tmp" "$f"; rm -f "$tmp"
+  ln -sfn "$f" /etc/nginx/sites-enabled.d/demo3.conf
+  if ! nginx -t; then
+    if [[ -s $old ]]; then install -m 644 "$old" "$f"; else rm -f "$f" /etc/nginx/sites-enabled.d/demo3.conf; fi
+    rm -f "$old"; die 'nginx config failed; previous site restored'
+  fi
+  rm -f "$old"
+  systemctl enable --now nginx; systemctl reload nginx
+}
+isp_proxy() {
+  need nginx nginx; need htpasswd apache2-htpasswd
+  local group
+  group=$(awk '$1=="user" {gsub(/;/,"",$2); if ($3 ~ /[^;]/) {gsub(/;/,"",$3); print $3} else print $2; exit}' /etc/nginx/nginx.conf)
+  group=${group:-_nginx}; getent group "$group" >/dev/null || die "nginx group $group not found"
+  printf '%s\n' "$PASS" | htpasswd -ciB /etc/nginx/demo3.htpasswd WEB
+  chown root:"$group" /etc/nginx/demo3.htpasswd; chmod 640 /etc/nginx/demo3.htpasswd
+  if [[ -s $TLS/$WEB.crt && -s $TLS/$DOCKER.crt ]]; then write_proxy https; else write_proxy http; warn 'HTTP intermediate stage: do not send credentials until HTTPS enabled'; fi
+}
+# 4. Root CA on HQ-SRV. Two distinct leaf certs for nginx virtual web servers.
+hq_srv_ca() {
+  need openssl openssl; install -d -m 700 "$CA"
+  if [[ ! -e $CA/ca.key && ! -e $CA/ca.crt ]]; then
+    openssl req -new -x509 -newkey rsa:3072 -nodes -sha256 -days 3650 -subj "/CN=AU-TEAM Root CA" \
+      -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$CA/ca.key" -out "$CA/ca.crt"
+  fi
+  [[ -s $CA/ca.key && -s $CA/ca.crt ]] || die 'CA key/cert incomplete; do not overwrite existing CA'
+  chmod 600 "$CA/ca.key"
+  local host
+  for host in "$WEB" "$DOCKER"; do
+    if [[ ! -s $CA/$host.key ]]; then openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$CA/$host.key"; fi
+    chmod 600 "$CA/$host.key"
+    if [[ -s $CA/$host.crt ]] && openssl verify -CAfile "$CA/ca.crt" -verify_hostname "$host" "$CA/$host.crt" >/dev/null && openssl x509 -in "$CA/$host.crt" -checkend 86400 -noout >/dev/null; then continue; fi
+    openssl req -new -key "$CA/$host.key" -subj "/CN=$host" -out "$CA/$host.csr"
+    cat > "$CA/$host.ext" <<EXT
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:$host
+EXT
+    openssl x509 -req -in "$CA/$host.csr" -CA "$CA/ca.crt" -CAkey "$CA/ca.key" -CAcreateserial -days 30 -sha256 -extfile "$CA/$host.ext" -out "$CA/$host.crt"
+    openssl verify -CAfile "$CA/ca.crt" -verify_hostname "$host" "$CA/$host.crt"
+  done
+  log 'Root CA stays on HQ-SRV. Leaf certs valid 30 days; RSA/SHA256 (GOST is recommended, not mandatory).'
+}
+fetch_ca_file() {
+  local host=$1 name=$2 dest=$3 tmp
+  tmp=$(mktemp)
+  # Use SSH key if installed; otherwise sshpass with lab credentials. Never disable host key checking.
+  if [[ ${SSH_INTERACTIVE:-0} == 1 ]]; then
+    ssh -n -o StrictHostKeyChecking=accept-new -o ConnectTimeout=8 -p "$SSH_PORT" "$SSH_USER@$host" "sudo -n cat '$CA/$name'" > "$tmp" || { rm -f "$tmp"; return 1; }
+  else
+    need sshpass sshpass
+    SSHPASS="$PASS" sshpass -e ssh -n -o StrictHostKeyChecking=accept-new -o ConnectTimeout=8 -p "$SSH_PORT" "$SSH_USER@$host" "sudo -n cat '$CA/$name'" > "$tmp" || { rm -f "$tmp"; return 1; }
+  fi
+  [[ -s $tmp ]] || { rm -f "$tmp"; return 1; }
+  install -m 600 "$tmp" "$dest"; rm -f "$tmp"
+}
+isp_https() {
+  need openssl openssl; install -d -m 700 "$TLS"
+  local host source=${CA_SSH_HOST:-$HQ_RTR_WAN}
+  fetch_ca_file "$source" ca.crt "$TLS/ca.crt"
+  for host in "$WEB" "$DOCKER"; do
+    fetch_ca_file "$source" "$host.crt" "$TLS/$host.crt"
+    fetch_ca_file "$source" "$host.key" "$TLS/$host.key"
+    openssl verify -CAfile "$TLS/ca.crt" -verify_hostname "$host" "$TLS/$host.crt"
+    [[ $(openssl x509 -in "$TLS/$host.crt" -pubkey -noout) == "$(openssl pkey -in "$TLS/$host.key" -pubout)" ]] || die 'Key mismatch'
+  done
+  isp_proxy
+}
+hq_cli_trust() {
+  need update-ca-trust ca-trust
+  mkdir -p /etc/pki/ca-trust/source/anchors
+  local dest=/etc/pki/ca-trust/source/anchors/au-team-demo3.crt
+  fetch_ca_file "${CA_SSH_HOST:-$HQ_SRV}" ca.crt "$dest"
+  chmod 644 "$dest"; update-ca-trust extract
+  warn 'Restart browser; if it uses a separate NSS trust store, import the same root CA in browser settings.'
+}
+# 5. A dedicated atop unit ensures a 420-second interval regardless of distro defaults.
+hq_srv_atop() {
+  need atop atop
+  local bin; bin=$(command -v atop)
+  mkdir -p /var/log/atop
+  systemctl disable --now atop.service 2>/dev/null || :
+  systemctl disable --now atop-rotate.timer 2>/dev/null || :
+  cat > /etc/systemd/system/atop-demo3.service <<UNIT
+[Unit]
+Description=Atop continuous monitoring every 420 seconds
+[Service]
+Type=simple
+ExecStart=$bin -w /var/log/atop/demo3.raw 420
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload; systemctl enable --now atop-demo3.service; systemctl restart atop-demo3.service
+}
+# 6. PDF printer shared across routed lab subnets.
+hq_srv_cups() {
+  pkg cups cups-pdf
+  systemctl enable --now cups
+  local model
+  model=$(lpinfo -m | awk 'tolower($0) ~ /cups[- ]?pdf/ && !found++ {print $1}')
+  [[ -n $model ]] || die 'CUPS-PDF driver not found: lpinfo -m'
+  lpadmin -p "$QUEUE" -E -v cups-pdf:/ -m "$model" -o printer-is-shared=true
+  cupsctl --share-printers --remote-any
+  systemctl restart cups
+  lpstat -v "$QUEUE"
+}
+hq_cli_cups() {
+  pkg cups; systemctl enable --now cups
+  local uri="ipp://$HQ_SRV:631/printers/$QUEUE"
+  lpadmin -p "$QUEUE" -E -v "$uri" -m everywhere || lpadmin -p "$QUEUE" -E -v "$uri" -m raw
+  lpadmin -d "$QUEUE"; lpstat -d
+}
+# 7. Preserve the original playbook, execute against the task 2 inventory.
+br_srv_ansible() {
+  mount_iso; need ansible-playbook ansible
+  local src dest f
+  local -a files
+  [[ -s /etc/ansible/hosts ]] || die 'Task 2 Ansible inventory missing'
+  [[ -d $ISO/playbook ]] || die 'playbook directory missing in ISO'
+  mapfile -t files < <(find "$ISO/playbook" -maxdepth 2 -type f \( -iname '*.yml' -o -iname '*.yaml' \) | sort)
+  if [[ -n ${PLAYBOOK:-} ]]; then src=$PLAYBOOK; elif (( ${#files[@]} == 1 )); then src=${files[0]}; else printf '%s\n' "${files[@]}"; die 'Set PLAYBOOK=/mnt/add/playbook/filename.yml'; fi
+  [[ -f $src ]] || die 'Playbook not found'
+  dest=/etc/ansible/$(basename "$src")
+  mkdir -p /etc/ansible/PC-INFO; chmod 700 /etc/ansible/PC-INFO
+  install -m 600 "$src" "$dest"
+  (cd /etc/ansible; ansible-playbook -i hosts "$dest" --syntax-check; ansible hq-srv,hq-cli -i hosts -m ping; ansible-playbook -i hosts "$dest" --limit hq-srv,hq-cli)
+  find /etc/ansible/PC-INFO -maxdepth 1 -type f -name '*.yml' -print
+  for f in hq-srv hq-cli; do
+    find /etc/ansible/PC-INFO -maxdepth 1 -type f \( -iname "$f.yml" -o -iname "$f.$DOMAIN.yml" \) | grep -q . || die "Expected report for $f missing; inspect supplied playbook"
+  done
+}
+# 8. Fail2ban: keep existing SSH configuration and derive actual listening port(s).
+hq_srv_fail2ban() {
+  pkg fail2ban
+  local ports; ports=$(sshd -T | awk '$1=="port" {print $2}' | paste -sd, -)
+  [[ -n $ports ]] || die 'Cannot determine SSH port'
+  mkdir -p /etc/fail2ban/jail.d
+  if ! python3 -c 'import systemd.journal' >/dev/null 2>&1; then pkg python3-module-systemd; fi
+  cat > /etc/fail2ban/jail.d/99-demo3.local <<JAIL
+[sshd]
+enabled = true
+port = $ports
+backend = systemd
+maxretry = 3
+bantime = 60
+findtime = 600
+JAIL
+  fail2ban-client -t; systemctl enable --now fail2ban; systemctl restart fail2ban
+  fail2ban-client status sshd
+}
+# 9. Vendor installer and final configuration. No fake backup or success marker.
+backup_installer() {
+  local p=${BACKUP_INSTALLER:-}
+  if [[ -z $p ]]; then mount_iso; p=$(firstfile "$ISO" 'CyberBackup*.x86_64'); fi
+  [[ -n $p && -f $p ]] || die 'Set BACKUP_INSTALLER=/path/to/CyberBackup_18_64-bit.x86_64'
+  if [[ $(readlink -f "$p") != /root/CyberBackup_18_64-bit.x86_64 ]]; then install -m 700 "$p" /root/CyberBackup_18_64-bit.x86_64; fi
+  printf '%s\n' /root/CyberBackup_18_64-bit.x86_64
+}
+hq_srv_backup() {
+  local installer; installer=$(backup_installer)
+  "$installer" -a -i AcronisCentralizedManagementServer,BackupAndRecoveryAgent --language=ru
+  log "Open https://$HQ_SRV:9877; activate license, create irpo and irpoadmin with administrator role."
+  warn 'Complete backup plan in web UI; see README.'
+}
+hq_cli_backup() {
+  install -d -m 750 /backup
+  local installer; installer=$(backup_installer)
+  log "Select Agent for Linux + Storage Node; management server $HQ_SRV; register as authorized admin."
+  "$installer" </dev/tty >/dev/tty 2>&1
+  warn 'Add /backup as managed storage in web UI and run the /etc backup plan.'
+}
+# Reports/checks never change service configuration. Manual checks are not counted as OK.
+http_code() { local want=$1; shift; [[ $(curl --max-time 12 -sS -o /dev/null -w '%{http_code}' "$@") == "$want" ]]; }
+http_good() { local code; code=$(curl --max-time 12 -sS -o /dev/null -w '%{http_code}' "$@"); [[ $code == 2* || $code == 3* ]]; }
+isp_check() {
+  chk 'nginx active' systemctl is-active --quiet nginx
+  chk 'nginx configuration valid' nginx -t
+  if [[ -s $TLS/ca.crt ]]; then
+    chk 'WEB without credentials -> HTTPS 401' http_code 401 --cacert "$TLS/ca.crt" --resolve "$WEB:443:$ISP_BR" "https://$WEB/"
+    chk 'WEB authorized (HTTPS, CA and hostname verified)' http_good --cacert "$TLS/ca.crt" --resolve "$WEB:443:$ISP_BR" -u "WEB:$PASS" "https://$WEB/"
+    chk 'Docker available (HTTPS, CA and hostname verified)' http_good --cacert "$TLS/ca.crt" --resolve "$DOCKER:443:$ISP_HQ" "https://$DOCKER/"
+    chk 'HTTP redirects to HTTPS' http_code 301 --resolve "$WEB:80:$ISP_BR" "http://$WEB/"
+  else
+    chk 'WEB HTTP authentication challenge' http_code 401 --resolve "$WEB:80:$ISP_BR" "http://$WEB/"
+    chk 'Docker HTTP available' http_good --resolve "$DOCKER:80:$ISP_HQ" "http://$DOCKER/"
+    warn 'HTTPS pending: hq-srv ca; isp https; hq-cli trust'
+    FAIL=$((FAIL+1))
+  fi
+  summary
+}
+hq_srv_check() {
+  local h ports
+  for h in "$WEB" "$DOCKER"; do
+    chk "CA signed certificate for $h" openssl verify -CAfile "$CA/ca.crt" -verify_hostname "$h" "$CA/$h.crt"
+    if [[ -f $CA/$h.crt ]]; then openssl x509 -in "$CA/$h.crt" -noout -dates; fi
+  done
+  chk 'atop active' systemctl is-active --quiet atop-demo3
+  chk 'atop interval 420 s' grep -Eq 'ExecStart=.* 420$' /etc/systemd/system/atop-demo3.service
+  chk 'CUPS active' systemctl is-active --quiet cups
+  chk 'PDF printer available' lpstat -p "$QUEUE"
+  chk 'fail2ban active' systemctl is-active --quiet fail2ban
+  chk 'sshd jail active' fail2ban-client status sshd
+  chk 'sshd maxretry = 3' bash -c '[[ $(fail2ban-client get sshd maxretry) == 3 ]]'
+  chk 'sshd bantime = 60' bash -c '[[ $(fail2ban-client get sshd bantime) == 60 ]]'
+  warn 'Manual: print a PDF, test a ban from a separate lab client, verify backup in CyberBackup UI.'
+  summary
+}
+hq_cli_check() {
+  chk 'DNS: WEB' getent ahostsv4 "$WEB"
+  chk 'DNS: Docker' getent ahostsv4 "$DOCKER"
+  chk 'CA installed' test -s /etc/pki/ca-trust/source/anchors/au-team-demo3.crt
+  chk 'WEB requires auth, TLS verified using system trust' http_code 401 "https://$WEB/"
+  chk 'WEB auth works' http_good -u "WEB:$PASS" "https://$WEB/"
+  chk 'Docker works, TLS verified using system trust' http_good "https://$DOCKER/"
+  chk 'PDF is default printer' bash -c 'LC_ALL=C lpstat -d | grep -Fx "system default destination: $1"' _ "$QUEUE"
+  warn 'Manual: login with an imported user, test websites in actual browser, print test page; verify backup node.'
+  if [[ -n ${TEST_USER:-} ]]; then chk "Imported account visible: $TEST_USER" id "$TEST_USER"; fi
+  summary
+}
+br_srv_check() {
+  local h
+  chk 'Samba domain available' samba-tool domain info 127.0.0.1
+  chk 'Import attempted successfully (marker only)' test -s "$STATE/import.sha"
+  for h in hq-srv hq-cli; do
+    chk "Ansible report for $h" bash -c 'find /etc/ansible/PC-INFO -maxdepth 1 -type f \( -iname "$1.yml" -o -iname "$1.$2.yml" \) -size +0c | grep -q .' _ "$h" "$DOMAIN"
+  done
+  warn 'Manual: compare CSV attributes/passwords with imported accounts and inspect report IP/hostname.'
+  summary
+}
+# Each step runs in its own shell with errexit. A failed substep stops full setup.
+run_step() {
+  local step=$1 fn="${ROLE//-/_}_$1"
+  declare -F "$fn" >/dev/null || die "Unknown step: $ROLE $step"
+  log "=== $ROLE $step ==="
+  "$fn"
+}
+usage() {
+  cat <<'HELP'
+Usage: bash demo3.sh ROLE STEP
+  hq-srv 3 | ca | atop | cups | fail2ban | backup | check
+  br-srv 3 | import | ansible | check
+  isp    3 | proxy | https | check
+  hq-cli 3 | trust | cups | backup | check
+Recommended order: hq-srv 3; br-srv import; isp proxy; isp https;
+                   hq-cli 3; br-srv ansible; then backup on both hosts.
+Full 3 excludes CyberBackup installer and manual acceptance tests.
+See README.md for prerequisites, variables and verification.
+HELP
+}
+main() {
+  ROLE=${1:-}; STEP=${2:-}
+  if [[ -z $ROLE || -z $STEP || $ROLE == -h || $ROLE == --help ]]; then usage; return 0; fi
+  case "$ROLE" in isp|hq-srv|br-srv|hq-cli) ;; *) usage; die 'Unknown role';; esac
+  [[ $EUID == 0 ]] || die 'Run as root: su -'
+  local actual; actual=$(hostname -s | tr '[:upper:]' '[:lower:]')
+  if [[ $actual != "$ROLE" && ${ALLOW_ROLE_MISMATCH:-0} != 1 ]]; then die "Hostname=$actual, requested role=$ROLE. Check machine or set ALLOW_ROLE_MISMATCH=1."; fi
+  local logfile="/root/demo_${ROLE}_task3.log"
+  # Preserve exit status of the real command, not just tee; no history deletion.
+  touch "$logfile"; chmod 600 "$logfile"
+  exec > >(tee -a "$logfile") 2>&1
+  plan
+  if [[ $STEP == 3 ]]; then
+    case "$ROLE" in
+      hq-srv) run_step ca; run_step atop; run_step cups; run_step fail2ban;;
+      br-srv) run_step import; run_step ansible;;
+      isp) run_step proxy; run_step https;;
+      hq-cli) run_step trust; run_step cups;;
+    esac
+  else run_step "$STEP"; fi
+  log "Finished $ROLE $STEP. See $logfile."
+  if [[ $STEP != backup ]]; then
+    local report="/root/report_${ROLE}_task3_${STEP}.txt"
+    { date -Is; hostname; ip -brief a; case "$ROLE" in
+      isp) systemctl is-active nginx || :; nginx -t 2>&1 || :;;
+      hq-srv) systemctl is-active atop-demo3 cups fail2ban || :; lpstat -v || :; fail2ban-client status sshd || :;;
+      br-srv) samba-tool user list || :; find /etc/ansible/PC-INFO -maxdepth 1 -type f -name '*.yml' 2>/dev/null || :;;
+      hq-cli) lpstat -d || :;;
+    esac; } > "$report" 2>&1
+    chmod 600 "$report"; log "Report: $report"
+  fi
+}
+main "$@"
