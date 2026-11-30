@@ -68,8 +68,9 @@ br_srv_import() {
     (cd "$d"; if [[ ${IMPORT_MODE:-arg} == noarg ]]; then bash ./import.sh; else bash ./import.sh "$d/users.csv"; fi) > "$d/import.log" 2>&1 || die "Import failed: see $d/import.log"
   else
     warn 'В import.sh ошибка синтаксиса. Импорт по заголовкам users.csv.'
-    python3 - "$d/users.csv" <<'PY'
+    python3 - "$d/users.csv" "$d/created-$hash.txt" <<'PY'
 import csv
+from pathlib import Path
 import subprocess
 import sys
 
@@ -118,15 +119,21 @@ with open(sys.argv[1], encoding="utf-8-sig", newline="") as source:
 if not users:
     stop("файл пуст")
 existing = subprocess.check_output(["samba-tool", "user", "list"], text=True).casefold().splitlines()
-conflicts = set(users).intersection(existing)
+progress = Path(sys.argv[2])
+completed = set(progress.read_text().splitlines()) if progress.exists() else set()
+conflicts = set(users).intersection(existing).difference(completed)
 if conflicts:
     stop("в домене уже есть логины из CSV: " + ", ".join(sorted(conflicts)))
 for login, password, data in users.values():
+    if login.casefold() in completed and login.casefold() in existing:
+        continue
     options = [f"--{key}={value}" for key, value in data.items() if value]
     result = subprocess.run(["samba-tool", "user", "create", *options, "--", login, password])
     if result.returncode:
         stop("ошибка создания " + login)
-print(f"Создано пользователей: {len(users)}")
+    with progress.open("a") as log:
+        print(login.casefold(), file=log)
+print(f"Обработано пользователей: {len(users)}")
 PY
   fi
   samba-tool user list
@@ -158,7 +165,7 @@ NG
 }
 write_proxy() {
   local mode=$1 f host target auth listen tmp old
-  f=$(nginx_site); tmp=$(mktemp); old=$(mktemp)
+  f=$(nginx_site) || return 1; tmp=$(mktemp); old=$(mktemp)
   [[ ! -f $f ]] || cp "$f" "$old"
   for host in "$WEB" "$DOCKER"; do
     if [[ $host == "$WEB" ]]; then target=${WEB_UPSTREAM:-$HQ_RTR_WAN:8080}; auth=yes; else target=${DOCKER_UPSTREAM:-$BR_RTR_WAN:8080}; auth=no; fi
@@ -188,11 +195,15 @@ NG
   systemctl enable --now nginx; systemctl reload nginx
 }
 isp_proxy() {
-  need nginx nginx; need htpasswd apache2-htpasswd
+  need nginx nginx; need openssl openssl
   local group
   group=$(awk '$1=="user" {gsub(/;/,"",$2); if ($3 ~ /[^;]/) {gsub(/;/,"",$3); print $3} else print $2; exit}' /etc/nginx/nginx.conf)
   group=${group:-_nginx}; getent group "$group" >/dev/null || die "nginx group $group not found"
-  printf '%s\n' "$PASS" | htpasswd -ciB /etc/nginx/demo3.htpasswd WEB
+  local hashfile
+  hashfile=$(mktemp /etc/nginx/demo3.htpasswd.XXXXXX)
+  printf 'WEB:' > "$hashfile"
+  printf '%s\n' "$PASS" | openssl passwd -6 -stdin >> "$hashfile"
+  mv "$hashfile" /etc/nginx/demo3.htpasswd
   chown root:"$group" /etc/nginx/demo3.htpasswd; chmod 640 /etc/nginx/demo3.htpasswd
   if [[ -s $TLS/$WEB.crt && -s $TLS/$DOCKER.crt ]]; then write_proxy https; else write_proxy http; warn 'HTTP intermediate stage: do not send credentials until HTTPS enabled'; fi
 }
@@ -200,8 +211,12 @@ isp_proxy() {
 hq_srv_ca() {
   need openssl openssl
   local backup host authority
+  if [[ -s $CA/ca.crt ]] && ! openssl verify -check_ss_sig -CAfile "$CA/ca.crt" "$CA/ca.crt" >/dev/null 2>&1; then
+    warn "Existing lab root fails verification. Archiving it before issuing a replacement."
+    RESET_DEMO3_CA=1
+  fi
   if [[ ${RESET_DEMO3_CA:-0} == 1 && -d $CA ]]; then
-    backup=$(mktemp -d /root/demo3-ca.backup.XXXXXX)
+    backup=$(mktemp -d "${CA}.backup.XXXXXX")
     rmdir "$backup"
     mv "$CA" "$backup"
     warn "Previous CA archived at $backup; if already deployed, rerun ISP HTTPS and HQ-CLI trust."
@@ -261,23 +276,26 @@ fetch_ca_file() {
     ssh -n -o StrictHostKeyChecking=accept-new -o ConnectTimeout=8 -p "$SSH_PORT" "$SSH_USER@$host" "sudo -n cat '$CA/$name'" > "$tmp" || { rm -f "$tmp"; return 1; }
   else
     need sshpass sshpass
-    SSHPASS="$PASS" sshpass -e ssh -n -o StrictHostKeyChecking=accept-new -o ConnectTimeout=8 -p "$SSH_PORT" "$SSH_USER@$host" "sudo -n cat '$CA/$name'" > "$tmp" || { rm -f "$tmp"; return 1; }
+    SSHPASS="${SSH_PASSWORD:-$PASS}" sshpass -e ssh -n -o StrictHostKeyChecking=accept-new -o ConnectTimeout=8 -p "$SSH_PORT" "$SSH_USER@$host" "sudo -n cat '$CA/$name'" > "$tmp" || { rm -f "$tmp"; return 1; }
   fi
   [[ -s $tmp ]] || { rm -f "$tmp"; return 1; }
   install -m 600 "$tmp" "$dest"; rm -f "$tmp"
 }
-isp_https() {
+isp_https() (
   need openssl openssl; install -d -m 700 "$TLS"
-  local host source=${CA_SSH_HOST:-$HQ_RTR_WAN}
-  fetch_ca_file "$source" ca.crt "$TLS/ca.crt"
+  local host source=${CA_SSH_HOST:-$HQ_RTR_WAN} stage
+  stage=$(mktemp -d "$TLS/.incoming.XXXXXX")
+  trap "rm -rf -- $(printf '%q' "$stage")" EXIT
+  fetch_ca_file "$source" ca.crt "$stage/ca.crt"
   for host in "$WEB" "$DOCKER"; do
-    fetch_ca_file "$source" "$host.crt" "$TLS/$host.crt"
-    fetch_ca_file "$source" "$host.key" "$TLS/$host.key"
-    openssl verify -CAfile "$TLS/ca.crt" -verify_hostname "$host" "$TLS/$host.crt"
-    [[ $(openssl x509 -in "$TLS/$host.crt" -pubkey -noout) == "$(openssl pkey -in "$TLS/$host.key" -pubout)" ]] || die 'Key mismatch'
+    fetch_ca_file "$source" "$host.crt" "$stage/$host.crt"
+    fetch_ca_file "$source" "$host.key" "$stage/$host.key"
+    openssl verify -CAfile "$stage/ca.crt" -verify_hostname "$host" "$stage/$host.crt"
+    [[ $(openssl x509 -in "$stage/$host.crt" -pubkey -noout) == "$(openssl pkey -in "$stage/$host.key" -pubout)" ]] || die 'Key mismatch'
   done
+  for host in "$stage"/*; do mv -f "$host" "$TLS/"; done
   isp_proxy
-}
+)
 hq_cli_trust() {
   need update-ca-trust ca-trust
   mkdir -p /etc/pki/ca-trust/source/anchors
@@ -336,7 +354,9 @@ br_srv_ansible() {
   dest=/etc/ansible/$(basename "$src")
   mkdir -p /etc/ansible/PC-INFO; chmod 700 /etc/ansible/PC-INFO
   install -m 600 "$src" "$dest"
-  (cd /etc/ansible; ansible-playbook -i hosts "$dest" --syntax-check; ansible hq-srv,hq-cli -i hosts -m ping; ansible-playbook -i hosts "$dest" --limit hq-srv,hq-cli)
+  local srv cli
+  srv=$(inventory_target hq-srv "$HQ_SRV"); cli=$(inventory_target hq-cli "$HQ_CLI")
+  (cd /etc/ansible; ansible-playbook -i hosts "$dest" --syntax-check; ansible "$srv,$cli" -i hosts -m ping; ansible-playbook -i hosts "$dest" --limit "$srv,$cli")
   find /etc/ansible/PC-INFO -maxdepth 1 -type f -name '*.yml' -print
   for f in hq-srv hq-cli; do
     find /etc/ansible/PC-INFO -maxdepth 1 -type f \( -iname "$f.yml" -o -iname "$f.$DOMAIN.yml" \) | grep -q . || die "Expected report for $f missing; inspect supplied playbook"
@@ -359,14 +379,20 @@ bantime = 60
 findtime = 600
 JAIL
   fail2ban-client -t; systemctl enable --now fail2ban; systemctl restart fail2ban
-  fail2ban-client status sshd
+  local attempt
+  for attempt in {1..10}; do
+    if fail2ban-client status sshd; then return 0; fi
+    sleep 1
+  done
+  die "sshd jail unavailable: journalctl -u fail2ban -n 30"
 }
 # 9. Vendor installer and final configuration. No fake backup or success marker.
 backup_installer() {
   local p=${BACKUP_INSTALLER:-}
   if [[ -z $p ]]; then mount_iso; p=$(firstfile "$ISO" 'CyberBackup*.x86_64'); fi
   [[ -n $p && -f $p ]] || die 'Set BACKUP_INSTALLER=/path/to/CyberBackup_18_64-bit.x86_64'
-  if [[ $(readlink -f "$p") != /root/CyberBackup_18_64-bit.x86_64 ]]; then install -m 700 "$p" /root/CyberBackup_18_64-bit.x86_64; fi
+  if [[ $(readlink -f "$p") != /root/CyberBackup_18_64-bit.x86_64 ]]; then install -m 700 "$p" /root/CyberBackup_18_64-bit.x86_64 || return 1; fi
+  chmod 700 /root/CyberBackup_18_64-bit.x86_64 || return 1
   printf '%s\n' /root/CyberBackup_18_64-bit.x86_64
 }
 hq_srv_backup() {
@@ -384,7 +410,7 @@ hq_cli_backup() {
 }
 # Reports/checks never change service configuration. Manual checks are not counted as OK.
 http_code() { local want=$1; shift; [[ $(curl --max-time 12 -sS -o /dev/null -w '%{http_code}' "$@") == "$want" ]]; }
-http_good() { local code; code=$(curl --max-time 12 -sS -o /dev/null -w '%{http_code}' "$@"); [[ $code == 2* || $code == 3* ]]; }
+http_good() { local code; code=$(curl -L --proto-redir =https --max-time 12 -sS -o /dev/null -w '%{http_code}' "$@"); [[ $code == 2* ]]; }
 isp_check() {
   chk 'nginx active' systemctl is-active --quiet nginx
   chk 'nginx configuration valid' nginx -t
@@ -447,12 +473,80 @@ run_step() {
   log "=== $ROLE $step ==="
   "$fn"
 }
+inventory_target() {
+  local role=$1 ip=$2
+  (cd /etc/ansible && ansible-inventory -i hosts --list) | python3 -c '
+import json, sys
+hosts = json.load(sys.stdin)["_meta"]["hostvars"]
+role, ip = sys.argv[1:]
+matches = [h for h, v in hosts.items() if h.lower().split(".")[0] == role or
+           str(v.get("ansible_host", h)).lower().split(".")[0] == role or
+           str(v.get("ansible_host", h)) == ip]
+if len(matches) != 1:
+    sys.exit(f"{role}: expected one inventory entry, found {matches}")
+print(matches[0])' "$role" "$ip"
+}
+
+# Reuse the working task-2 Ansible transport (user, port, key and become settings).
+br_srv_fleet() (
+  cd /etc/ansible
+  local srv cli script
+  script=/root/demo3-fleet.sh
+  srv=$(inventory_target hq-srv "$HQ_SRV")
+  cli=$(inventory_target hq-cli "$HQ_CLI")
+  ansible "$srv,$cli" -i hosts -b -m command -a 'id -u'
+  mount_iso
+  br_srv_import
+  ansible "$srv" -i hosts -b -m script -a "$script hq-srv 3"
+  br_srv_ansible
+  ansible "$srv" -i hosts -b -m script -a "$script hq-srv check"
+  ansible "$cli" -i hosts -b -m script -a "$script hq-cli 3"
+)
+br_srv_clientcheck() (
+  cd /etc/ansible
+  local cli
+  cli=$(inventory_target hq-cli "$HQ_CLI")
+  ansible "$cli" -i hosts -b -m script -a '/root/demo3-fleet.sh hq-cli check'
+  br_srv_check
+)
+
+isp_all() {
+  exec 9>/run/demo3-fleet.lock
+  flock -n 9 || die "Another fleet run is active on ISP"
+  local script=${BASH_SOURCE[0]} target="$SSH_USER@$BR_RTR_WAN"
+  [[ -f $script ]] || die 'Use the README command which saves the script before launch.'
+  need sshpass sshpass
+  local -a transport=(sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p "$SSH_PORT" "$target")
+  export SSHPASS="${SSH_PASSWORD:-$PASS}"
+  log 'Checking BR-SRV via port forwarding and installing the same script revision'
+  local install_command
+  install_command=$(cat <<'REMOTE'
+set -eu
+test "$(hostname -s | tr A-Z a-z)" = br-srv
+umask 077
+t=$(mktemp /root/demo3-fleet.XXXXXX)
+trap 'rm -f "$t"' EXIT
+cat > "$t"
+bash -n "$t"
+mv "$t" /root/demo3-fleet.sh
+REMOTE
+)
+  # Quote the remote command for the login shell, including embedded single quotes.
+  local quoted
+  quoted=$(printf '%s' "$install_command" | sed "s/'/'\\\\''/g")
+  "${transport[@]}" "sudo -n bash -c '$quoted'" < "$script"
+  "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv fleet'
+  isp_https
+  isp_check
+  "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv clientcheck'
+  log 'Completed automated steps 1–8. CyberBackup requires the separate installer and console steps in README.'
+}
 usage() {
   cat <<'HELP'
 Usage: bash demo3.sh ROLE STEP
   hq-srv 3 | ca | atop | cups | fail2ban | backup | check
   br-srv 3 | import | ansible | check
-  isp    3 | proxy | https | check
+  isp    all (coordinate tasks 1-8) | 3 | proxy | https | check
   hq-cli 3 | trust | cups | backup | check
 Recommended order: hq-srv 3; br-srv import; isp proxy; isp https;
                    hq-cli 3; br-srv ansible; then backup on both hosts.
@@ -492,4 +586,4 @@ main() {
     chmod 600 "$report"; log "Report: $report"
   fi
 }
-main "$@"
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi
