@@ -74,7 +74,7 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh 
 2. Открой `https://docker.au-team.irpo`. Должно открыться testapp. На обоих сайтах проверь отсутствие предупреждения о сертификате. Если curl проходит проверку, а браузер использует отдельное хранилище, импортируй в его доверенные центры сертификации файл `/etc/pki/ca-trust/source/anchors/au-team-demo3.crt`.
 3. Выполни `lpstat -d`. Очередь по умолчанию — PDF. Отправь страницу командой `echo 'Test HQ-CLI' | lp`. На HQ-SRV проверь `lpstat -W completed -o PDF` и выходной каталог, указанный параметром Out в настройках cups-pdf.
 
-## Шаг 6. BR-SRV — инвентаризация
+## Пункт 7. BR-SRV — инвентаризация через Ansible
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh br-srv ansible && bash /root/demo3.sh br-srv check
@@ -82,6 +82,22 @@ cat /etc/ansible/PC-INFO/*.yml
 ```
 
 Ожидаются два отчёта, по одному на HQ-SRV и HQ-CLI. Сверь имя и IP каждого с выводом `hostname` и `ip -br -4 addr` на самой машине. Если скрипт вывел несколько плейбуков, выбери файл инвентаризации с ISO и передай его полный путь через переменную PLAYBOOK.
+
+## Пункт 8. HQ-SRV — защита SSH через Fail2ban
+
+Общий запуск с ISP уже включает этот пункт. На HQ-SRV проверь состояние защиты:
+
+```bash
+fail2ban-client status sshd
+fail2ban-client get sshd maxretry
+fail2ban-client get sshd bantime
+```
+
+Ожидается активная группа sshd, 3 попытки и блокировка на 60 секунд. Если нужно выполнить настройку отдельно, на HQ-SRV под root вставь одну строку:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh hq-srv fail2ban
+```
 
 ## Пункт 9. Bacula 13
 
