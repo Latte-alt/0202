@@ -1,0 +1,131 @@
+#!/bin/bash
+set -uo pipefail
+umask 077
+bad=0
+check() {
+  local title=$1
+  shift
+  if "$@"; then echo "[OK] $title"; else echo "[FAIL] $title"; bad=1; fi
+}
+role=$(hostname -s | tr A-Z a-z)
+domain=au-team.irpo
+queue=${QUEUE:-PDF}
+https_code() { curl --connect-timeout 4 --max-time 12 -sS -o /dev/null -w '%{http_code}' "$@"; }
+web_checks() {
+  local web="https://web.$domain/" docker="https://docker.$domain/"
+  [[ $(https_code "$web") == 401 ]] || return 1
+  [[ $(https_code "$docker") == 2?? ]]
+}
+cert() {
+  local name=$1 dir=/root/demo3-ca dates begin end
+  openssl verify -purpose sslserver -verify_hostname "$name" -CAfile "$dir/ca.crt" "$dir/$name.crt" || return 1
+  dates=$(openssl x509 -in "$dir/$name.crt" -noout -dates) || return 1
+  begin=$(date -d "$(sed -n 's/^notBefore=//p' <<< "$dates")" +%s) || return 1
+  end=$(date -d "$(sed -n 's/^notAfter=//p' <<< "$dates")" +%s) || return 1
+  (( end - begin == 30 * 86400 ))
+}
+jail() {
+  local port
+  port=$(sshd -T | awk '$1=="port"{print $2; exit}')
+  [[ -n $port && $(fail2ban-client get sshd maxretry) == 3 && $(fail2ban-client get sshd bantime) == 60 ]] || return 1
+  fail2ban-client -d 2>/dev/null | grep -w sshd | grep -w port | grep -w "$port" >/dev/null
+}
+backup() {
+  local id path
+  id=$(mysql -N demo3_bacula -e "SELECT JobId FROM Job WHERE Name='HQ-SRV-etc' AND Type='B' AND JobStatus='T' AND JobFiles>0 ORDER BY JobId DESC LIMIT 1") || return 1
+  [[ $id =~ ^[0-9]+$ ]] || return 1
+  echo "Backup JobId=$id"
+  mysql -N demo3_bacula -e "SELECT JobId FROM Job WHERE Type='R' AND JobStatus='T' AND JobFiles>0 AND JobId>$id LIMIT 1" | grep -E '^[0-9]+$' || return 1
+  for path in /var/tmp/irpo-restore.*/etc/hosts; do
+    [[ -f $path ]] && cmp -s /etc/hosts "$path" && { echo "$path"; return 0; }
+  done
+  return 1
+}
+volumes() {
+  local v flags
+  for v in /backup/irpo-*; do
+    [[ -s $v ]] || return 1
+    flags=$(lsattr -d "/backup/.protected/${v##*/}") || return 1
+    [[ ${flags%% *} == *i* ]] && cmp -s "$v" "/backup/.protected/${v##*/}" || return 1
+  done
+}
+case "$role" in
+isp)
+  guard=/root/demo3.sh
+  [[ -r $guard ]] || { echo 'Требуется /root/demo3.sh после настройки ISP'; exit 1; }
+  log=/root/task3-check.log
+  exec > >(tee "$log") 2>&1
+  date -Is
+  check '2–4. nginx и сайты со стороны ISP' bash "$guard" isp check
+  target=${BR_SSH_TARGET:-sshuser@172.16.2.2}
+  # Stream a read-only checker to BR-SRV. SSH reads the password from the terminal.
+  check 'Проверки на BR-SRV, HQ-SRV и HQ-CLI' ssh -o ConnectTimeout=8 -p "${SSH_PORT:-2027}" "$target" 'sudo -n bash -c '\''set -e; f=$(mktemp); trap "rm -f $f" EXIT; cat > "$f"; bash "$f"'\''' < "${BASH_SOURCE[0]}"
+  echo "Отчёт: $log"
+  ;;
+br-srv)
+  cd /etc/ansible || exit 1
+  check '1. Импорт и наличие учётных записей CSV в Samba' python3 - <<'PY'
+import csv, subprocess
+from pathlib import Path
+src=Path("/root/demo3-import/users.csv")
+with src.open(encoding="utf-8-sig",newline="") as f:
+    dialect=csv.Sniffer().sniff(f.readline(),delimiters=",;\t")
+    f.seek(0)
+    rows=csv.DictReader(f,dialect=dialect)
+    key=next((k for k in rows.fieldnames if k.strip().lower() in {"login","username","samaccountname","userlogin","логин","имяпользователя"}),None)
+    if not key: raise SystemExit("Не удалось определить колонку логина")
+    expected={row[key].strip().casefold() for row in rows if row[key].strip()}
+actual=subprocess.check_output(["samba-tool","user","list"],text=True).casefold().splitlines()
+missing=expected.difference(actual)
+print("Логинов в CSV:",len(expected),"отсутствуют:",", ".join(sorted(missing)) or "0")
+raise SystemExit(int(not expected or bool(missing)))
+PY
+  for host in hq-srv hq-cli; do
+    alias=$(ansible-inventory -i hosts --list | python3 -c 'import json,sys; h=sys.argv[1]; hosts=json.load(sys.stdin)["_meta"]["hostvars"]; names=[k for k,v in hosts.items() if h in (k.lower().split(".")[0],str(v.get("ansible_host","")).lower().split(".")[0])]; sys.exit("Хост отсутствует или неоднозначен: "+h) if len(names)!=1 else print(names[0])' "$host") || { bad=1; continue; }
+    check "7. Отчёт Ansible $host: имя и текущий IP" python3 - "$host" "$alias" <<'PY'
+import json,re,subprocess,sys,yaml
+from pathlib import Path
+h=sys.argv[1]
+files=[p for p in Path("PC-INFO").glob("*.yml") if p.stem.lower() in {h,h+".au-team.irpo"}]
+if len(files)!=1: raise SystemExit("Ожидается один YAML для "+h)
+data=yaml.safe_load(files[0].read_text())
+out=subprocess.check_output(["ansible",sys.argv[2],"-i","hosts","-m","setup","-a","filter=ansible_default_ipv4"],text=True)
+ip=json.loads(out[out.index("{"):])["ansible_facts"]["ansible_default_ipv4"]["address"]
+def values(v):
+    if isinstance(v,dict):
+        for k,item in v.items(): yield str(k); yield from values(item)
+    elif isinstance(v,list):
+        for item in v: yield from values(item)
+    else: yield str(v)
+v=list(values(data))
+print(files[0],ip)
+raise SystemExit(int(not any(x.lower().split(".")[0]==h for x in v) or ip not in v))
+PY
+    check "Проверки $host" ansible "$alias" -i hosts -b -m script -a "${BASH_SOURCE[0]}"
+  done
+  ;;
+hq-srv)
+  for site in web docker; do check "4. Сертификат $site на 30 дней" cert "$site.$domain"; done
+  check '5. atop активен' systemctl is-active atop-demo3
+  check '5. Интервал 420 секунд' grep -Eq 'ExecStart=.* 420$' /etc/systemd/system/atop-demo3.service
+  check '5. Файл мониторинга содержит данные' test -s /var/log/atop/demo3.raw
+  check '6. Опубликованная очередь CUPS' lpstat -v "$queue"
+  check '8. SSH jail' fail2ban-client status sshd
+  check '8. Порт SSH, три ошибки, бан 60 секунд' jail
+  check '9. Director и агент' bash -c 'systemctl is-active bacula-dir && systemctl is-active bacula-fd'
+  check '9. irpoadmin видит план HQ-SRV-etc' bash -o pipefail -c 'printf ".jobs\n" | timeout 15 bconsole -c /etc/bacula/demo3/irpoadmin.conf | grep -w HQ-SRV-etc'
+  check '9. План включает /etc' grep -Eq '^[[:space:]]*File[[:space:]]*=[[:space:]]*/etc[[:space:]]*$' /etc/bacula/demo3/dir.conf
+  check '9. Копия /etc и результаты ранее выполненного восстановления' backup
+  ;;
+hq-cli)
+
+  check '2–4. Запрос пароля WEB, сайт docker и доверие TLS' web_checks
+  check '6. PDF назначен по умолчанию' bash -c 'LC_ALL=C lpstat -d | grep -Fx "system default destination: $1"' _ "$queue"
+  check '9. Узел хранения' systemctl is-active bacula-sd
+  check '9. Тома и идентичные защищённые копии' volumes
+  ;;
+*) echo "Неизвестная роль: $role"; exit 2;;
+esac
+echo "[$role] Код результата: $bad"
+if [[ $role == isp ]]; then echo '[Вручную] Вход доменного пользователя с паролем CSV, оба сайта в браузере, печать страницы, фактический бан и права irpoadmin.'; fi
+exit "$bad"
