@@ -107,7 +107,13 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh 
 curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/bacula-lab.sh -o /root/bacula-lab.sh && bash /root/bacula-lab.sh
 ```
 
-**Если на HQ-SRV упал `bacula-dir.service`**, повтори команду выше. Скрипт задаёт один конфиг для предварительной проверки systemd и запуска Director. Если запуск снова завершится ошибкой, последние записи журнала службы появятся прямо на BR-SRV.
+**Если на HQ-SRV упал `bacula-dir.service`**, сначала с BR-SRV получи состояние службы и журнал. Команда ничего не перезапускает:
+
+```bash
+cd /etc/ansible && ansible hq-srv -i hosts -b -m shell -a 'systemctl status bacula-dir --no-pager -l; journalctl -b -u bacula-dir -n 40 --no-pager -o cat'
+```
+
+Ищи первую ошибку процесса Bacula перед сообщением systemd о завершении службы. Строка MYSQL_OPT_RECONNECT сама по себе причину остановки не устанавливает.
 
 **Если прошлый запуск остановился на «Не найдена схема mysql.sql Bacula»**, повтори команду выше. Обновлённый скрипт ищет средство создания таблиц в установленных RPM на HQ-SRV и проверяет каталог перед продолжением. Задания 1–8 повторять не требуется.
 
