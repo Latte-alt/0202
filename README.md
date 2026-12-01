@@ -113,6 +113,14 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/bacula-la
 cd /etc/ansible && ansible hq-srv -i hosts -b -m shell -a 'systemctl status bacula-dir --no-pager -l; journalctl -b -u bacula-dir -n 40 --no-pager -o cat'
 ```
 
+Если видишь `MyCatalog`, `Database=bacula` и `-t -c /etc/bacula/bacula-dir.conf`, исправь предварительную проверку на уже настроенном стенде. На BR-SRV выполни:
+
+```bash
+cd /etc/ansible && ansible hq-srv -i hosts -b -m shell -a 'set -e; bacula-dir -t -c /etc/bacula/demo3/dir.conf; mkdir -p /etc/systemd/system/bacula-dir.service.d; printf "[Service]\nExecStartPre=\nExecStartPre=/usr/sbin/bacula-dir -t -c /etc/bacula/demo3/dir.conf\n" > /etc/systemd/system/bacula-dir.service.d/zz-demo3-pre.conf; systemctl daemon-reload; systemctl restart bacula-dir; systemctl is-active bacula-dir'
+```
+
+После `active` повтори основную команду пункта 9 для создания и проверки копии.
+
 Ищи первую ошибку процесса Bacula перед сообщением systemd о завершении службы. Строка MYSQL_OPT_RECONNECT сама по себе причину остановки не устанавливает.
 
 **Если прошлый запуск остановился на «Не найдена схема mysql.sql Bacula»**, повтори команду выше. Обновлённый скрипт ищет средство создания таблиц в установленных RPM на HQ-SRV и проверяет каталог перед продолжением. Задания 1–8 повторять не требуется.
