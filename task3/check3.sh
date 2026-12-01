@@ -72,9 +72,19 @@ with src.open(encoding="utf-8-sig",newline="") as f:
     dialect=csv.Sniffer().sniff(f.readline(),delimiters=",;\t")
     f.seek(0)
     rows=csv.DictReader(f,dialect=dialect)
-    key=next((k for k in rows.fieldnames if k.strip().lower() in {"login","username","samaccountname","userlogin","логин","имяпользователя"}),None)
-    if not key: raise SystemExit("Не удалось определить колонку логина")
-    expected={row[key].strip().casefold() for row in rows if row[key].strip()}
+    def norm(s):
+        return "".join(c for c in s.casefold() if c.isalnum())
+    aliases={"login","username","samaccountname","userlogin","логин","имяпользователя","accountname","логинпользователя","userprincipalname","upn","учетнаязапись","учётнаязапись"}
+    keys=[k for k in rows.fieldnames if norm(k) in aliases]
+    if len(keys)!=1:
+        raise SystemExit("Нужна точная колонка логина. На BR-SRV посмотри только заголовок: head -n 1 /root/demo3-import/users.csv")
+    key=keys[0]
+    expected=set()
+    for row in rows:
+        value=(row.get(key) or "").strip().casefold()
+        if not value: raise SystemExit("Пустой логин в строке "+str(rows.line_num))
+        if value.endswith("@au-team.irpo"): value=value.split("@")[0]
+        expected.add(value)
 actual=subprocess.check_output(["samba-tool","user","list"],text=True).casefold().splitlines()
 missing=expected.difference(actual)
 print("Логинов в CSV:",len(expected),"отсутствуют:",", ".join(sorted(missing)) or "0")
