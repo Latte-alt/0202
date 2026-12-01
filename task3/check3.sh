@@ -76,8 +76,30 @@ with src.open(encoding="utf-8-sig",newline="") as f:
         return "".join(c for c in s.casefold() if c.isalnum())
     aliases={"login","username","samaccountname","userlogin","логин","имяпользователя","accountname","логинпользователя","userprincipalname","upn","учетнаязапись","учётнаязапись"}
     keys=[k for k in rows.fieldnames if norm(k) in aliases]
+    if not keys and {"First Name","Last Name"} <= set(rows.fieldnames):
+        from collections import Counter
+        from samba.auth import system_session
+        from samba.param import LoadParm
+        from samba.samdb import SamDB
+        lp=LoadParm()
+        lp.load_default()
+        db=SamDB(url=lp.private_path("sam.ldb"), session_info=system_session(), lp=lp)
+        accounts=db.search(base=db.domain_dn(), scope=2, expression="(&(objectCategory=person)(objectClass=user)(givenName=*)(sn=*))", attrs=["givenName","sn"])
+        def pair(first,last):
+            return (first.strip().casefold(),last.strip().casefold())
+        found=Counter(pair(str(x["givenName"][0].decode("utf-8")),str(x["sn"][0].decode("utf-8"))) for x in accounts)
+        seen=set()
+        failed=False
+        for line,row in enumerate(rows,2):
+            name=pair(row["First Name"],row["Last Name"])
+            if not all(name) or name in seen or found[name]!=1:
+                print(f"Строка {line}: совпадений в Samba {found[name]}, повтор в CSV: {name in seen}")
+                failed=True
+            seen.add(name)
+        print("Проверено уникальных пар имя/фамилия:",len(seen))
+        raise SystemExit(int(failed or not seen))
     if len(keys)!=1:
-        raise SystemExit("Нужна точная колонка логина. На BR-SRV посмотри только заголовок: head -n 1 /root/demo3-import/users.csv")
+        raise SystemExit("Не удалось однозначно определить поля пользователя в CSV")
     key=keys[0]
     expected=set()
     for row in rows:
