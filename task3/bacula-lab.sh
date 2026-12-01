@@ -2,6 +2,11 @@
 # Run as root on BR-SRV using the task-2 inventory.
 set -Eeuo pipefail
 umask 077
+if [[ ${HOSTNAME%%.*} != br-srv && $(hostname -s | tr '[:upper:]' '[:lower:]') != br-srv ]]; then
+  echo 'Открой консоль BR-SRV в Proxmox и запусти команду там под root.' >&2
+  exit 1
+fi
+[[ -s /etc/ansible/hosts ]] || { echo 'На BR-SRV нужен инвентарь задания 2: /etc/ansible/hosts'; exit 1; }
 cd /etc/ansible
 base=/var/lib/demo3/bacula
 mkdir -p "$base"
@@ -28,7 +33,7 @@ read -rsp 'Пароль irpoadmin из задания: ' admin
 echo
 [[ -n $admin && $admin != *\"* && $admin != *\\* ]] || exit 1
 remote "$srv" 'apt-get update && apt-get install -y bacula13-director-mysql bacula13-client bacula13-console && install -d -g bacula -m 750 /etc/bacula/demo3'
-remote "$cli" 'apt-get update && apt-get install -y bacula13-storage bacula13-client && install -d -g bacula -m 750 /etc/bacula/demo3 && install -d -o bacula -g bacula -m 750 /backup'
+remote "$cli" 'apt-get update && { for v in 13 11 9; do if apt-cache show "bacula$v-storage" 2>/dev/null | grep "^Package: bacula$v-storage$" >/dev/null; then break; fi; done; apt-get install -y "bacula$v-storage" "bacula$v-client"; } && install -d -g bacula -m 750 /etc/bacula/demo3 && install -d -o bacula -g bacula -m 750 /backup'
 cat > "$t/catalog.sql" <<SQL
 CREATE DATABASE IF NOT EXISTS demo3_bacula;
 CREATE USER IF NOT EXISTS 'demo3_bacula'@'localhost' IDENTIFIED BY '$db';
