@@ -40,7 +40,33 @@ CREATE USER IF NOT EXISTS 'demo3_bacula'@'localhost' IDENTIFIED BY '$db';
 GRANT ALL ON demo3_bacula.* TO 'demo3_bacula'@'localhost';
 SQL
 put "$srv" catalog.sql
-remote "$srv" 'set -e; mysql < /etc/bacula/demo3/catalog.sql; if ! mysql demo3_bacula -e "SELECT VersionId FROM Version" >/dev/null 2>&1; then schema=$(find /usr/share/bacula* /usr/lib/bacula* -iname "mysql.sql" -print -quit 2>/dev/null || true); test -s "$schema" || { echo "Не найдена схема mysql.sql Bacula"; exit 1; }; mysql demo3_bacula < "$schema"; fi'
+cat > "$t/init-catalog.sh" <<'INIT'
+set -eu
+mysql < /etc/bacula/demo3/catalog.sql
+ready() {
+  mysql demo3_bacula -Nse 'SELECT VersionId FROM Version' | grep -Eq '^[0-9]+$' &&
+    mysql demo3_bacula -e 'SELECT JobId FROM Job LIMIT 0; SELECT FileId FROM File LIMIT 0'
+}
+if ready 2>/dev/null; then exit 0; fi
+files=$(rpm -qal | grep -Ei '/(make_mysql_tables(\.sh)?|mysql\.sql|make_bacula_tables)$' || true)
+helper=$(printf '%s\n' "$files" | grep -Ei '/make_mysql_tables(\.sh)?$' | head -1)
+schema=$(printf '%s\n' "$files" | grep -Ei '/bacula[^ ]*/.*mysql\.sql$' | head -1)
+wrapper=$(printf '%s\n' "$files" | grep '/make_bacula_tables$' | head -1)
+if [[ -f $helper ]]; then
+  db_name=demo3_bacula sh "$helper"
+elif [[ -f $schema ]]; then
+  mysql demo3_bacula < "$schema"
+elif [[ -f $wrapper ]]; then
+  db_name=demo3_bacula sh "$wrapper" mysql
+else
+  echo 'В установленных RPM отсутствуют средства создания каталога Bacula MySQL.' >&2
+  rpm -qa | grep -i bacula >&2
+  exit 1
+fi
+ready
+INIT
+put "$srv" init-catalog.sh
+remote "$srv" 'bash /etc/bacula/demo3/init-catalog.sh'
 cat > "$t/sd.conf" <<CFG
 Storage {
  Name = irpo-sd
