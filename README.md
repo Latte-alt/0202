@@ -85,7 +85,7 @@ cat /etc/ansible/PC-INFO/*.yml
 
 ## Шаг 7. HQ-SRV — установка Кибер Бэкап
 
-1. Помести выданный установщик на HQ-SRV в `/root/CyberBackup_18_64-bit.x86_64`. Такой же файл понадобится на HQ-CLI. Установщик продукта и Additional.iso могут быть разными файлами.
+1. Помести выданный установщик на HQ-SRV в `/root/CyberBackup_18_64-bit.x86_64`. Установщик продукта и Additional.iso могут быть разными файлами.
 2. Установи сервер управления и агент:
 
 ```bash
@@ -117,8 +117,10 @@ grep -qxF irpoadmin /etc/security/acronisagent.conf || echo irpoadmin >> /etc/se
 1. Запусти в терминале HQ-CLI:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && BACKUP_INSTALLER=/root/CyberBackup_18_64-bit.x86_64 bash /root/demo3.sh hq-cli backup
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/backup-client.sh -o /root/backup-client.sh && bash /root/backup-client.sh
 ```
+
+   Если установщика нет на HQ-CLI, команда скопирует его с HQ-SRV (`192.168.0.2`) по SSH на порту 2027. При запросе введи пароль `sshuser`. На HQ-SRV установщик должен лежать в `/root/CyberBackup_18_64-bit.x86_64`.
 
 2. Скрипт создаст каталог `/backup` и откроет установщик. Выбери **Узел хранения** и **Агент для Linux**. Сервер управления уже установлен на HQ-SRV.
 3. Для регистрации укажи адрес HQ-SRV, введи данные администратора или выданный маркер регистрации. Если установщик предлагает отдел, выбери `irpo`.
