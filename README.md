@@ -142,7 +142,7 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/check3.sh
 В консоли **BR-SRV** под `root` скопируй строку ниже. Она покажет имя и фамилию из последней записи CSV и наличие переноса в конце файла. Пароль не выводится.
 
 ```bash
-python3 -c 'import csv,pathlib; p=pathlib.Path("/root/demo3-import/users.csv"); f=p.open(encoding="utf-8-sig",newline=""); r=list(csv.DictReader(f,delimiter=";"))[-1]; print(r["First Name"],r["Last Name"]); print("Перенос в конце файла:",p.read_bytes().endswith(b"\n"))'
+p=/root/demo3-import/users.csv; if [ -r "$p" ]; then tail -n 1 "$p" | cut -d ';' -f 1,2; if [ "$(tail -c 1 "$p" | wc -l)" -eq 1 ]; then echo 'Перенос в конце файла: есть'; else echo 'Перенос в конце файла: нет'; fi; else echo 'CSV не найден. Проверь, что открыта консоль BR-SRV под root.'; fi
 ```
 
 ## Что приложить к отчёту
