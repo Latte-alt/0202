@@ -145,6 +145,14 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/check3.sh
 p=/root/demo3-import/users.csv; if [ -r "$p" ]; then tail -n 1 "$p" | cut -d ';' -f 1,2; if [ "$(tail -c 1 "$p" | wc -l)" -eq 1 ]; then echo 'Перенос в конце файла: есть'; else echo 'Перенос в конце файла: нет'; fi; else echo 'CSV не найден. Проверь, что открыта консоль BR-SRV под root.'; fi
 ```
 
+**Если переноса нет и проверка показала 0 совпадений для последней записи**, на BR-SRV под root выполни одну строку. Она создаст временный CSV с заголовком и последним пользователем, добавит перенос и запустит исходный импорт в отдельном каталоге. Исходный CSV останется на месте.
+
+```bash
+(set -e; umask 077; src=/root/demo3-import; tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT; cp "$src/import.sh" "$tmp/import.sh"; bash -n "$tmp/import.sh"; { head -n 1 "$src/users.csv"; printf '%s\n' "$(tail -n 1 "$src/users.csv")"; } > "$tmp/users.csv"; cd "$tmp"; bash ./import.sh "$tmp/users.csv" > /root/demo3-last-import.log 2>&1 && echo 'Импорт завершился. Проверь пункт 1 с ISP.')
+```
+
+Затем повтори проверку задания с ISP. Если импорт завершится с ошибкой, журнал лежит на BR-SRV в `/root/demo3-last-import.log`. Журнал может содержать пароль, поэтому целиком его не отправляй.
+
 ## Что приложить к отчёту
 
 Сохрани документ как **ФамилияУчастникаЗадание3**. Приложи вход доменного пользователя, оба HTTPS-сайта, параметры atop и fail2ban, результат печати, два YAML-отчёта, пул irpo и консоль irpoadmin, узел HQ-CLI с путём /backup и успешную операцию с содержимым точки восстановления. Фактические результаты появятся после выполнения на стенде.
