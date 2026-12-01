@@ -177,6 +177,20 @@ lpstat -d && printf 'Проверка печати из HQ-CLI\n' | lp
 
 По умолчанию должна быть очередь `PDF`. На HQ-SRV выполни `lpstat -W completed -o PDF` и найди номер задания. Открой получившийся PDF на HQ-SRV. Если не знаешь, куда CUPS его сохранил, посмотри параметр `Out` командой `grep -i '^Out' /etc/cups/cups-pdf.conf`. Для отчёта сохрани номер задания и скриншот PDF с текстом.
 
+#### Если в Desktop нет PDF
+
+Запусти проверку на **HQ-SRV под root**. Если `Out` задан как `${HOME}/Desktop`, это рабочий стол учётной записи, под которой сервер обработал задание. Для сетевого задания от пользователя, которого сервер не смог сопоставить с локальной учётной записью, проверь также `AnonDirName`.
+
+```bash
+lpstat -o PDF; lpstat -W completed -o PDF | tail -n 10; grep -Ei '^[[:space:]]*(#?[[:space:]]*)?(Out|AnonDirName)[[:space:]]' /etc/cups/cups-pdf.conf; find /home /root /var/spool/cups-pdf /var/lib/cups-pdf -type f -iname '*.pdf' -mmin -60 -printf '%TY-%Tm-%Td %TH:%TM %p\n' 2>/dev/null | sort
+```
+
+Если задание завершилось, а файла нет и в этих каталогах, посмотри сообщения CUPS на HQ-SRV сразу после отправки теста:
+
+```bash
+journalctl -u cups -n 40 --no-pager; tail -n 40 /var/log/cups/error_log /var/log/cups/cups-pdf_log 2>/dev/null
+```
+
 ### 8. Реальная блокировка SSH на HQ-SRV
 
 1. Оставь открытой консоль **HQ-SRV в Proxmox** и проверь `fail2ban-client status sshd`. Тест выполняй с HQ-CLI, чтобы видеть его адрес отдельно.
