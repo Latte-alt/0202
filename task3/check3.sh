@@ -55,6 +55,7 @@ isp)
   [[ -r $guard ]] || { echo 'Требуется /root/demo3.sh после настройки ISP'; exit 1; }
   log=/root/task3-check.log
   exec > >(tee "$log") 2>&1
+  echo "check3: csv-names-v2"
   date -Is
   check '2–4. nginx и сайты со стороны ISP' bash "$guard" isp check
   target=${BR_SSH_TARGET:-sshuser@172.16.2.2}
@@ -76,22 +77,27 @@ with src.open(encoding="utf-8-sig",newline="") as f:
         return "".join(c for c in s.casefold() if c.isalnum())
     aliases={"login","username","samaccountname","userlogin","логин","имяпользователя","accountname","логинпользователя","userprincipalname","upn","учетнаязапись","учётнаязапись"}
     keys=[k for k in rows.fieldnames if norm(k) in aliases]
-    if not keys and {"First Name","Last Name"} <= set(rows.fieldnames):
+    columns={norm(k):k for k in rows.fieldnames}
+    if not keys and {"firstname","lastname"} <= columns.keys():
         from collections import Counter
-        from samba.auth import system_session
-        from samba.param import LoadParm
-        from samba.samdb import SamDB
-        lp=LoadParm()
-        lp.load_default()
-        db=SamDB(url=lp.private_path("sam.ldb"), session_info=system_session(), lp=lp)
-        accounts=db.search(base=db.domain_dn(), scope=2, expression="(&(objectCategory=person)(objectClass=user)(givenName=*)(sn=*))", attrs=["givenName","sn"])
+        import base64
         def pair(first,last):
             return (first.strip().casefold(),last.strip().casefold())
-        found=Counter(pair(str(x["givenName"][0].decode("utf-8")),str(x["sn"][0].decode("utf-8"))) for x in accounts)
+        found=Counter()
+        logins=subprocess.check_output(["samba-tool","user","list"],text=True).splitlines()
+        for login in logins:
+            output=subprocess.check_output(["samba-tool","user","show",login,"--attributes=givenName,sn"],text=True)
+            fields={}
+            for line in output.replace("\n ","").splitlines():
+                attr,sep,val=line.partition(":")
+                if sep and attr.lower() in ("givenname","sn"):
+                    fields[attr.lower()]=base64.b64decode(val[1:].strip()).decode() if val.startswith(":") else val.strip()
+            if "givenname" in fields and "sn" in fields:
+                found[pair(fields["givenname"],fields["sn"])]+=1
         seen=set()
         failed=False
         for line,row in enumerate(rows,2):
-            name=pair(row["First Name"],row["Last Name"])
+            name=pair(row[columns["firstname"]],row[columns["lastname"]])
             if not all(name) or name in seen or found[name]!=1:
                 print(f"Строка {line}: совпадений в Samba {found[name]}, повтор в CSV: {name in seen}")
                 failed=True
