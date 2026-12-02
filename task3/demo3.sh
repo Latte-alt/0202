@@ -535,7 +535,14 @@ issue() {
     openssl genpkey -algorithm gost2012_256 -pkeyopt paramset:TCB -out "$stage/ca.key"
     openssl req -new -x509 -key "$stage/ca.key" -md_gost12_256 -days 30 -subj "/C=RU/O=$DOMAIN/CN=hq-srv.$DOMAIN" -addext subjectKeyIdentifier=hash -addext authorityKeyIdentifier=keyid:always -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -out "$stage/ca.crt"
     gost_cert "$stage/ca.crt"
-    openssl verify -engine gost -check_ss_sig -CAfile "$stage/ca.crt" "$stage/ca.crt"
+    if ! LC_ALL=C openssl verify -engine gost -check_ss_sig -CAfile "$stage/ca.crt" "$stage/ca.crt" > "$stage/verify.log" 2>&1; then
+      cat "$stage/verify.log" >&2
+      if [[ ${STEP:-} == gostfleet ]] && grep -q '^error 20 at 0 depth lookup:' "$stage/verify.log"; then
+        touch /run/demo3-gost-error20
+        exit 0
+      fi
+      exit 1
+    fi
     mv "$stage/ca.key" "$stage/ca.crt" "$CA/"
   fi
   ln -s "$CA/ca.crt" "$stage/ca.crt"
@@ -627,6 +634,7 @@ case "$ROLE" in
     ;;
 esac
 )
+hq_srv_gostfleet() { rm -f /run/demo3-gost-error20; configure_gost; }
 hq_srv_gost() { configure_gost; }
 hq_cli_gost() { configure_gost; }
 
@@ -896,7 +904,18 @@ br_srv_gost() (
         ansible "$target" -i hosts -b -m copy -a "src='$archive' dest=/root/demo3-csp.tgz mode=0600"
       fi
     fi
-    ansible "$target" -i hosts -b -m script -a "/root/demo3-fleet.sh $role gost"
+    if [[ $role == hq-srv ]]; then
+      ansible "$target" -i hosts -b -m script -a "/root/demo3-fleet.sh $role gostfleet"
+      local status
+      status=$(ansible "$target" -i hosts -b -o -m shell -a 'if test -f /run/demo3-gost-error20; then echo DEMO3_RSA; else echo DEMO3_GOST; fi')
+      case "$status" in
+        *DEMO3_RSA) exit 20 ;;
+        *DEMO3_GOST) ;;
+        *) die "Unexpected CA status: $status" ;;
+      esac
+    else
+      ansible "$target" -i hosts -b -m script -a "/root/demo3-fleet.sh $role gost"
+    fi
   done
 )
 br_srv_clientcheck() (
@@ -936,13 +955,20 @@ REMOTE
   isp_https
   isp_check
   "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv clientcheck'
-  "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv gost'
-  configure_gost
+  local tls_result=ГОСТ rc
+  if "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv gost'; then
+    configure_gost
+  else
+    rc=$?
+    [[ $rc == 20 ]] || return "$rc"
+    tls_result='RSA (ГОСТ CA не прошёл проверку OpenSSL, error 20)'
+    warn "HTTPS: $tls_result. Продолжаем настройку Bacula."
+  fi
   local admin
   IFS= read -rsp 'Пароль irpoadmin из задания: ' admin
   printf '\n'
   printf '%s\n' "$admin" | "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv bacula'
-  log 'Пункты 1–9 выполнены.'
+  log "Пункты 1–9 выполнены. HTTPS: $tls_result."
 }
 usage() {
   cat <<'HELP'
