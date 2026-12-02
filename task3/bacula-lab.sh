@@ -7,6 +7,7 @@ if [[ ${HOSTNAME%%.*} != br-srv && $(hostname -s | tr '[:upper:]' '[:lower:]') !
   exit 1
 fi
 [[ -s /etc/ansible/hosts ]] || { echo 'На BR-SRV нужен инвентарь задания 2: /etc/ansible/hosts'; exit 1; }
+export ANSIBLE_PYTHON_INTERPRETER=/usr/bin/python3
 cd /etc/ansible
 base=/var/lib/demo3/bacula
 mkdir -p "$base"
@@ -23,8 +24,9 @@ for role in ("hq-srv","hq-cli"):
  print(*a[0])')
 read -r srv srvaddr <<< "$(head -1 <<< "$targets")"
 read -r cli cliaddr <<< "$(tail -1 <<< "$targets")"
-remote(){ ansible "$1" -i hosts -b -m shell -a "$2"; }
-put(){ ansible "$1" -i hosts -b -m copy -a "src=$t/$2 dest=/etc/bacula/demo3/$2 mode=0600"; }
+ansible "$srv,$cli" -i hosts -b -m raw -a "/usr/bin/python3 -c 'import json' || (apt-get update && apt-get install -y python3 && /usr/bin/python3 -c 'import json')"
+remote(){ ansible "$1" -e ansible_python_interpreter=/usr/bin/python3 -i hosts -b -m shell -a "$2"; }
+put(){ ansible "$1" -e ansible_python_interpreter=/usr/bin/python3 -i hosts -b -m copy -a "src=$t/$2 dest=/etc/bacula/demo3/$2 mode=0600"; }
 for key in sd fd console db; do
   [[ -s $base/$key ]] || openssl rand -hex 24 > "$base/$key"
 done
