@@ -226,7 +226,7 @@ isp_proxy() {
 hq_srv_ca() {
   need openssl openssl
   local backup host authority
-  if [[ -s $CA/ca.crt ]] && ! openssl verify -check_ss_sig -CAfile "$CA/ca.crt" "$CA/ca.crt" >/dev/null 2>&1; then
+  if [[ -s $CA/ca.crt ]] && ! openssl verify -check_ss_sig -trusted "$CA/ca.crt" "$CA/ca.crt" >/dev/null 2>&1; then
     warn "Existing lab root fails verification. Archiving it before issuing a replacement."
     RESET_DEMO3_CA=1
   fi
@@ -255,7 +255,7 @@ CONF
   fi
   [[ -s $CA/ca.key && -s $CA/ca.crt ]] || die 'CA key/cert incomplete; RESET_DEMO3_CA=1 archives and recreates CA when appropriate'
   chmod 600 "$CA/ca.key"
-  openssl verify -check_ss_sig -CAfile "$CA/ca.crt" "$CA/ca.crt"
+  openssl verify -check_ss_sig -trusted "$CA/ca.crt" "$CA/ca.crt"
   [[ $(openssl x509 -in "$CA/ca.crt" -pubkey -noout) == "$(openssl pkey -in "$CA/ca.key" -pubout)" ]] || die 'Root CA key/certificate mismatch'
   # Older lab CAs may lack a subject key identifier. Use issuer+serial in that case.
   authority='issuer:always'
@@ -508,6 +508,21 @@ configure_gost() (
   trap 'rm -rf -- "$tmp"' EXIT
 if ! rpm -q openssl-gost-engine >/dev/null; then pkg openssl-gost-engine; fi
 control openssl-gost enabled
+# Use the same algorithm registration and request defaults on all three hosts.
+export OPENSSL_CONF="$tmp/gost.cnf"
+cat > "$OPENSSL_CONF" <<'CONF'
+openssl_conf = init
+[init]
+engines = engines
+[engines]
+gost = gost_engine
+[gost_engine]
+engine_id = gost
+default_algorithms = ALL
+[req]
+distinguished_name = dn
+[dn]
+CONF
 openssl engine -t gost
 CA=/root/demo3-ca-gost
 gost_cert() {
@@ -516,7 +531,7 @@ gost_cert() {
 }
 verify_leaf() {
   gost_cert "$1/$2.crt" &&
-    openssl verify -engine gost -purpose sslserver -verify_hostname "$2" -CAfile "$1/ca.crt" "$1/$2.crt" &&
+    openssl verify -engine gost -purpose sslserver -verify_hostname "$2" -trusted "$1/ca.crt" "$1/$2.crt" &&
     openssl x509 -in "$1/$2.crt" -checkend 86400 -noout
 }
 issue() {
@@ -530,19 +545,12 @@ issue() {
     ! gost_cert "$CA/ca.crt" ||
     ! openssl x509 -in "$CA/ca.crt" -checkend 86400 -noout ||
     [[ $(openssl x509 -in "$CA/ca.crt" -noout -subject -nameopt RFC2253) != "subject=CN=hq-srv.$DOMAIN,O=$DOMAIN,C=RU" ]] ||
-    ! openssl verify -engine gost -check_ss_sig -CAfile "$CA/ca.crt" "$CA/ca.crt" ||
+    ! openssl verify -engine gost -check_ss_sig -trusted "$CA/ca.crt" "$CA/ca.crt" ||
     ! cmp -s <(openssl pkey -in "$CA/ca.key" -pubout) <(openssl x509 -in "$CA/ca.crt" -pubkey -noout); then
     openssl genpkey -algorithm gost2012_256 -pkeyopt paramset:TCB -out "$stage/ca.key"
     openssl req -new -x509 -key "$stage/ca.key" -md_gost12_256 -days 30 -subj "/C=RU/O=$DOMAIN/CN=hq-srv.$DOMAIN" -addext subjectKeyIdentifier=hash -addext authorityKeyIdentifier=keyid:always -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -out "$stage/ca.crt"
     gost_cert "$stage/ca.crt"
-    if ! LC_ALL=C openssl verify -engine gost -check_ss_sig -CAfile "$stage/ca.crt" "$stage/ca.crt" > "$stage/verify.log" 2>&1; then
-      cat "$stage/verify.log" >&2
-      if [[ ${STEP:-} == gostfleet ]] && grep -q '^error 20 at 0 depth lookup:' "$stage/verify.log"; then
-        touch /run/demo3-gost-error20
-        exit 0
-      fi
-      exit 1
-    fi
+    openssl verify -engine gost -check_ss_sig -trusted "$stage/ca.crt" "$stage/ca.crt"
     mv "$stage/ca.key" "$stage/ca.crt" "$CA/"
   fi
   ln -s "$CA/ca.crt" "$stage/ca.crt"
@@ -551,7 +559,7 @@ issue() {
       verify_leaf "$CA" "$host" &&
       cmp -s <(openssl pkey -in "$CA/$host.key" -pubout) <(openssl x509 -in "$CA/$host.crt" -pubkey -noout); then continue; fi
     openssl genpkey -algorithm gost2012_256 -pkeyopt paramset:A -out "$stage/$host.key"
-    openssl req -new -md_gost12_256 -key "$stage/$host.key" -md_gost12_256 -subj "/C=RU/O=$DOMAIN/CN=$host" -out "$stage/site.csr"
+    openssl req -new -md_gost12_256 -key "$stage/$host.key" -subj "/C=RU/O=$DOMAIN/CN=$host" -out "$stage/site.csr"
     printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyAgreement\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' "$host" > "$stage/extensions"
     openssl x509 -req -in "$stage/site.csr" -CA "$CA/ca.crt" -CAkey "$CA/ca.key" -CAcreateserial -md_gost12_256 -days 30 -extfile "$stage/extensions" -out "$stage/$host.crt"
     verify_leaf "$stage" "$host"
@@ -568,7 +576,7 @@ case "$ROLE" in
   hq-cli)
     fetch_ca_file "${CA_SSH_HOST:-$HQ_SRV}" ca.crt "$tmp/ca.crt"
     gost_cert "$tmp/ca.crt"
-    openssl verify -engine gost -check_ss_sig -CAfile "$tmp/ca.crt" "$tmp/ca.crt"
+    openssl verify -engine gost -check_ss_sig -trusted "$tmp/ca.crt" "$tmp/ca.crt"
     install -d /etc/pki/ca-trust/source/anchors
     install -m 644 "$tmp/ca.crt" /etc/pki/ca-trust/source/anchors/au-team-demo3-gost.crt
     update-ca-trust extract
@@ -634,7 +642,6 @@ case "$ROLE" in
     ;;
 esac
 )
-hq_srv_gostfleet() { rm -f /run/demo3-gost-error20; configure_gost; }
 hq_srv_gost() { configure_gost; }
 hq_cli_gost() { configure_gost; }
 
@@ -904,18 +911,7 @@ br_srv_gost() (
         ansible "$target" -i hosts -b -m copy -a "src='$archive' dest=/root/demo3-csp.tgz mode=0600"
       fi
     fi
-    if [[ $role == hq-srv ]]; then
-      ansible "$target" -i hosts -b -m script -a "/root/demo3-fleet.sh $role gostfleet"
-      local status
-      status=$(ansible "$target" -i hosts -b -o -m shell -a 'if test -f /run/demo3-gost-error20; then echo DEMO3_RSA; else echo DEMO3_GOST; fi')
-      case "$status" in
-        *DEMO3_RSA) exit 20 ;;
-        *DEMO3_GOST) ;;
-        *) die "Unexpected CA status: $status" ;;
-      esac
-    else
-      ansible "$target" -i hosts -b -m script -a "/root/demo3-fleet.sh $role gost"
-    fi
+    ansible "$target" -i hosts -b -m script -a "/root/demo3-fleet.sh $role gost"
   done
 )
 br_srv_clientcheck() (
@@ -955,20 +951,13 @@ REMOTE
   isp_https
   isp_check
   "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv clientcheck'
-  local tls_result=ГОСТ rc
-  if "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv gost'; then
-    configure_gost
-  else
-    rc=$?
-    [[ $rc == 20 ]] || return "$rc"
-    tls_result='RSA (ГОСТ CA не прошёл проверку OpenSSL, error 20)'
-    warn "HTTPS: $tls_result. Продолжаем настройку Bacula."
-  fi
+  "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv gost'
+  configure_gost
   local admin
   IFS= read -rsp 'Пароль irpoadmin из задания: ' admin
   printf '\n'
   printf '%s\n' "$admin" | "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv bacula'
-  log "Пункты 1–9 выполнены. HTTPS: $tls_result."
+  log "Пункты 1–9 выполнены. HTTPS: ГОСТ."
 }
 usage() {
   cat <<'HELP'
