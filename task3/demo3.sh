@@ -903,11 +903,11 @@ br_srv_gost() (
   for role in hq-srv hq-cli; do
     if [[ $role == hq-srv ]]; then target=$(inventory_target "$role" "$HQ_SRV"); else target=$(inventory_target "$role" "$HQ_CLI"); fi
     if [[ $role == hq-cli ]]; then
-      if ! ansible "$target" -i hosts -b -m command -a 'test -x /opt/cprocsp/bin/amd64/certmgr'; then
+      if ! ansible "$target" -i hosts -b -m shell -a 'test -x /opt/cprocsp/bin/amd64/certmgr || test -s /root/demo3-csp.tgz'; then
         local archive
         mount_iso
         archive=$(find "$ISO" -type f \( -iname '*linux*amd64*.tgz' -o -iname '*linux*adm64*.tgz' -o -iname '*linux*amd64*.tar.gz' \) -print -quit)
-        [[ -n $archive ]] || die "На Additional.iso не найден архив КриптоПро linux-amd64"
+        [[ -n $archive ]] || die "Нужен КриптоПро для Linux x64 RPM: сохрани архив на HQ-CLI как /root/demo3-csp.tgz и повтори запуск с ISP"
         ansible "$target" -i hosts -b -m copy -a "src='$archive' dest=/root/demo3-csp.tgz mode=0600"
       fi
     fi
