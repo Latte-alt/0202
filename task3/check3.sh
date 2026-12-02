@@ -10,15 +10,20 @@ check() {
 role=$(hostname -s | tr A-Z a-z)
 domain=au-team.irpo
 queue=${QUEUE:-PDF}
-https_code() { curl --connect-timeout 4 --max-time 12 -sS -o /dev/null -w '%{http_code}' "$@"; }
-web_checks() {
-  local web="https://web.$domain/" docker="https://docker.$domain/"
-  [[ $(https_code "$web") == 401 ]] || return 1
-  [[ $(https_code "$docker") == 2?? ]]
+gost_site() {
+  local site=$1 address=$2 ca=$3 expected=$4 host="$1.$domain" response
+  getent ahostsv4 "$address" | awk 'NR==1 {print "Адрес:",$1}' || return 1
+  [[ -s $ca ]] || { echo "Отсутствует CA: $ca"; return 1; }
+  response=$(printf 'GET / HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n' "$host" |
+    timeout 12 openssl s_client -engine gost -connect "$address:443" -servername "$host" -tls1_2 \
+      -cipher GOST2012-GOST8912-GOST8912 -verify_hostname "$host" -verify_return_error -CAfile "$ca" -quiet |
+    awk 'NR==1 {print $2}') || return 1
+  echo "$host HTTP $response"
+  [[ $response == $expected ]]
 }
 cert() {
-  local name=$1 dir=/root/demo3-ca dates begin end
-  openssl verify -purpose sslserver -verify_hostname "$name" -CAfile "$dir/ca.crt" "$dir/$name.crt" || return 1
+  local name=$1 dir=/root/demo3-ca-gost dates begin end
+  openssl verify -engine gost -purpose sslserver -verify_hostname "$name" -trusted "$dir/ca.crt" "$dir/$name.crt" || return 1
   dates=$(openssl x509 -in "$dir/$name.crt" -noout -dates) || return 1
   begin=$(date -d "$(sed -n 's/^notBefore=//p' <<< "$dates")" +%s) || return 1
   end=$(date -d "$(sed -n 's/^notAfter=//p' <<< "$dates")" +%s) || return 1
@@ -51,19 +56,21 @@ volumes() {
 }
 case "$role" in
 isp)
-  guard=/root/demo3.sh
-  [[ -r $guard ]] || { echo 'Требуется /root/demo3.sh после настройки ISP'; exit 1; }
   log=/root/task3-check.log
   exec > >(tee "$log") 2>&1
-  echo "check3: csv-names-v2"
+  echo "check3: gost-v3"
   date -Is
-  check '2–4. nginx и сайты со стороны ISP' bash "$guard" isp check
+  check 'nginx' systemctl is-active nginx
+  leaf=$(awk '$1=="ssl_certificate" {sub(/;$/,"",$2);print $2;exit}' /etc/nginx/sites-enabled.d/demo3.conf)
+  check 'ISP WEB ГОСТ' gost_site web "${ISP_BR:-172.16.2.1}" "${leaf%/*}/ca.crt" 401
+  check 'ISP Docker ГОСТ' gost_site docker "${ISP_HQ:-172.16.1.1}" "${leaf%/*}/ca.crt" '2??' 
   target=${BR_SSH_TARGET:-sshuser@172.16.2.2}
   # Stream a read-only checker to BR-SRV. SSH reads the password from the terminal.
   check 'Проверки на BR-SRV, HQ-SRV и HQ-CLI' ssh -o ConnectTimeout=8 -p "${SSH_PORT:-2027}" "$target" 'sudo -n bash -c '\''set -e; f=$(mktemp); trap "rm -f $f" EXIT; cat > "$f"; bash "$f"'\''' < "${BASH_SOURCE[0]}"
   echo "Отчёт: $log"
   ;;
 br-srv)
+  export ANSIBLE_PYTHON_INTERPRETER=/usr/bin/python3
   cd /etc/ansible || exit 1
   check '1. Импорт и наличие учётных записей CSV в Samba' python3 - <<'PY'
 import csv, subprocess
@@ -157,7 +164,10 @@ hq-srv)
   ;;
 hq-cli)
 
-  check '2–4. Запрос пароля WEB, сайт docker и доверие TLS' web_checks
+  ca=/etc/pki/ca-trust/source/anchors/au-team-demo3-gost.crt
+  check 'HQ-CLI WEB ГОСТ' gost_site web "web.$domain" "$ca" 401
+  check 'HQ-CLI Docker ГОСТ' gost_site docker "docker.$domain" "$ca" '2??'
+  check 'КриптоПро certmgr' test -x /opt/cprocsp/bin/amd64/certmgr
   check '6. PDF назначен по умолчанию' bash -c 'LC_ALL=C lpstat -d | grep -Fx "system default destination: $1"' _ "$queue"
   check '9. Узел хранения' systemctl is-active bacula-sd
   check '9. Тома и идентичные защищённые копии' volumes
