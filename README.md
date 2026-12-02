@@ -107,6 +107,14 @@ fail2ban-client get sshd bantime
 curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh hq-srv fail2ban
 ```
 
+## Ошибка Bacula на ISP
+
+Если в конце видно `br-srv bacula` и `exit 1`, выполни на ISP под root. Команда покажет сообщения перед первой ошибкой последней попытки. Перед отправкой фото закрой пароли, если они есть в выводе.
+
+```bash
+awk '/=== br-srv bacula ===/{active=1; n=0; found=0} active && !found {buf[n++%8]=substr($0,1,240); if (/\[FAIL\]|FAILED!|UNREACHABLE!/) found=1} END {for(i=(n>8?n-8:0);i<n;i++) print buf[i%8]}' /root/demo_isp_task3.log
+```
+
 ## Пункт 9. Bacula 13
 
 **Первый и повторный запуск.** В Proxmox открой консоль **BR-SRV**, войди под `root` и скопируй строку целиком. Она скачивает текущую версию из ветки `main` и сразу запускает её.
