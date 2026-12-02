@@ -59,9 +59,23 @@ br_srv_import() {
   [[ -n $s && -n $c ]] || die 'import.sh / users.csv missing'
   command -v samba-tool >/dev/null || die 'Samba DC must already be configured on BR-SRV'
   hash=$(sha256sum "$s" "$c" | sha256sum | cut -d' ' -f1)
-  if [[ -f $STATE/import.sha && $(cat "$STATE/import.sha") == "$hash" && ${FORCE_IMPORT:-0} != 1 ]]; then log 'Same source already imported; FORCE_IMPORT=1 to repeat'; return; fi
+  if [[ -f $STATE/import.sha && $(cat "$STATE/import.sha") == "$hash" && ${FORCE_IMPORT:-0} != 1 ]]; then
+    d=/root/demo3-import
+    if [[ -s $c && -z $(tail -c 1 "$c") ]]; then return; fi
+    if [[ -f $STATE/import-eol.sha && $(cat "$STATE/import-eol.sha") == "$hash" ]]; then return; fi
+    if bash -n "$d/import.sh" 2>/dev/null; then
+      ( work=$(mktemp -d); trap 'rm -rf "$work"' EXIT; cd "$work"
+        cp "$d/import.sh" .
+        { head -n 1 "$c"; tail -n 1 "$c"; printf '\n'; } > users.csv
+        if [[ ${IMPORT_MODE:-arg} == noarg ]]; then bash ./import.sh; else bash ./import.sh "$PWD/users.csv"; fi
+      ) > "$d/import-eol.log" 2>&1 || die "See $d/import-eol.log"
+    fi
+    echo "$hash" > "$STATE/import-eol.sha"
+    return
+  fi
   d=/root/demo3-import; install -d -m 700 "$d" "$STATE"
   install -m 700 "$s" "$d/import.sh"; install -m 600 "$c" "$d/users.csv"
+  if [[ -s $d/users.csv && -n $(tail -c 1 "$d/users.csv") ]]; then printf '\n' >> "$d/users.csv"; fi
   # Normalize Windows text formatting only in the working copy.
   LC_ALL=C sed -i '1s/^\xEF\xBB\xBF//; s/\r$//' "$d/import.sh"
   if bash -n "$d/import.sh" 2>"$d/syntax.log"; then
@@ -139,6 +153,7 @@ PY
   samba-tool user list
   printf '%s\n' "$hash" > "$STATE/import.sha"
   warn 'Verify that imported CSV accounts have correct attributes and can log in on HQ-CLI; script exit status alone is not proof.'
+  echo "$hash" > "$STATE/import-eol.sha"
 }
 # 2/3. Reverse proxy via the port forwarding established in task 2.
 nginx_site() {
@@ -488,6 +503,359 @@ print(matches[0])' "$role" "$ip"
 }
 
 # Reuse the working task-2 Ansible transport (user, port, key and become settings).
+configure_gost() (
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+if ! rpm -q openssl-gost-engine >/dev/null; then pkg openssl-gost-engine; fi
+control openssl-gost enabled
+openssl engine -t gost
+CA=/root/demo3-ca-gost
+gost_cert() {
+  local file=$1
+  openssl x509 -in "$file" -noout -text | grep -Ei 'Signature Algorithm:.*(gost|стрибог|3410-2012)' >/dev/null
+}
+verify_leaf() {
+  gost_cert "$1/$2.crt" &&
+    openssl verify -purpose sslserver -verify_hostname "$2" -CAfile "$1/ca.crt" "$1/$2.crt" &&
+    openssl x509 -in "$1/$2.crt" -checkend 86400 -noout
+}
+issue() {
+  local host stage
+  exec 9>/run/demo3-gost-ca.lock
+  flock 9
+  install -d -m 700 "$CA"
+  stage=$(mktemp -d "$CA/.incoming.XXXXXX")
+  trap "rm -rf -- $(printf '%q' "$stage"); rm -rf -- $(printf '%q' "$tmp")" EXIT
+  if [[ ! -s $CA/ca.key || ! -s $CA/ca.crt ]] ||
+    ! gost_cert "$CA/ca.crt" ||
+    ! openssl verify -check_ss_sig -CAfile "$CA/ca.crt" "$CA/ca.crt" ||
+    ! cmp -s <(openssl pkey -in "$CA/ca.key" -pubout) <(openssl x509 -in "$CA/ca.crt" -pubkey -noout); then
+    openssl genpkey -algorithm gost2012_256 -pkeyopt paramset:TCA -out "$stage/ca.key"
+    openssl req -new -x509 -key "$stage/ca.key" -md_gost12_256 -days 3650 -subj '/CN=AU-TEAM GOST Root CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -out "$stage/ca.crt"
+    gost_cert "$stage/ca.crt"
+    openssl verify -check_ss_sig -CAfile "$stage/ca.crt" "$stage/ca.crt"
+    mv "$stage/ca.key" "$stage/ca.crt" "$CA/"
+  fi
+  ln -s "$CA/ca.crt" "$stage/ca.crt"
+  for host in "$WEB" "$DOCKER"; do
+    if [[ -s $CA/$host.key && -s $CA/$host.crt ]] &&
+      verify_leaf "$CA" "$host" &&
+      cmp -s <(openssl pkey -in "$CA/$host.key" -pubout) <(openssl x509 -in "$CA/$host.crt" -pubkey -noout); then continue; fi
+    openssl genpkey -algorithm gost2012_256 -pkeyopt paramset:TCA -out "$stage/$host.key"
+    openssl req -new -key "$stage/$host.key" -md_gost12_256 -subj "/CN=$host" -out "$stage/site.csr"
+    printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyAgreement\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' "$host" > "$stage/extensions"
+    openssl x509 -req -in "$stage/site.csr" -CA "$CA/ca.crt" -CAkey "$CA/ca.key" -CAcreateserial -md_gost12_256 -days 30 -extfile "$stage/extensions" -out "$stage/$host.crt"
+    verify_leaf "$stage" "$host"
+    mv "$stage/$host.key" "$stage/$host.crt" "$CA/"
+  done
+  for host in ca "$WEB" "$DOCKER"; do
+    echo "$host"
+    openssl x509 -in "$CA/$host.crt" -noout -enddate
+    openssl x509 -in "$CA/$host.crt" -noout -text | awk '/Signature Algorithm:/ && !printed++ {print}'
+  done
+}
+case "$ROLE" in
+  hq-srv) issue ;;
+  hq-cli)
+    fetch_ca_file "${CA_SSH_HOST:-$HQ_SRV}" ca.crt "$tmp/ca.crt"
+    gost_cert "$tmp/ca.crt"
+    openssl verify -check_ss_sig -CAfile "$tmp/ca.crt" "$tmp/ca.crt"
+    install -d /etc/pki/ca-trust/source/anchors
+    install -m 644 "$tmp/ca.crt" /etc/pki/ca-trust/source/anchors/au-team-demo3-gost.crt
+    update-ca-trust extract
+    echo 'ГОСТ CA добавлен. Перезапусти браузер с поддержкой ГОСТ.'
+    ;;
+  isp)
+    # Keep the working RSA files available and restore the active config on failure.
+    site=/etc/nginx/sites-available.d/demo3.conf
+    [[ -s $site && -s /etc/nginx/demo3.htpasswd ]] || die 'Сначала настрой сайты задания 3 на ISP.'
+    grep -Eq '^[[:space:]]*ssl_certificate[[:space:]]' "$site" || die 'Сначала настрой HTTPS задания 3 на ISP.'
+    exec 9>/run/demo3-gost-isp.lock
+    flock 9
+    cp "$site" "$tmp/site.conf"
+    TLS=$(mktemp -d /etc/nginx/demo3-gost.XXXXXX)
+    changed=0
+    rollback() {
+      local rc=$?
+      if (( rc != 0 )); then
+        if (( changed )); then
+          install -m 644 "$tmp/site.conf" "$site"
+          systemctl restart nginx || warn 'Проверь journalctl -u nginx'
+        fi
+        rm -rf -- "$TLS"
+        warn 'Проверка ГОСТ TLS не прошла. Восстановили предыдущий конфиг.'
+      fi
+      rm -rf -- "$tmp"
+    }
+    trap rollback EXIT
+    source_host=${CA_SSH_HOST:-$HQ_RTR_WAN}
+    fetch_ca_file "$source_host" ca.crt "$TLS/ca.crt"
+    gost_cert "$TLS/ca.crt"
+    for host in "$WEB" "$DOCKER"; do
+      fetch_ca_file "$source_host" "$host.crt" "$TLS/$host.crt"
+      fetch_ca_file "$source_host" "$host.key" "$TLS/$host.key"
+      verify_leaf "$TLS" "$host"
+    done
+    # Replace certificate paths but retain each host's upstream and authentication.
+    sed -E "
+      /^[[:space:]]*ssl_ciphers[[:space:]]/d
+      s@^([[:space:]]*ssl_certificate(_key)?[[:space:]]+).*/([^/;]+);@\1$TLS/\3;@
+      s@^([[:space:]]*)ssl_protocols[[:space:]].*;@\1ssl_protocols TLSv1.2;\n\1ssl_ciphers GOST2012-GOST8912-GOST8912;@
+    " "$tmp/site.conf" > "$tmp/gost-site.conf"
+    grep -Fq "$TLS/$WEB.crt" "$tmp/gost-site.conf"
+    grep -Fq "$TLS/$DOCKER.crt" "$tmp/gost-site.conf"
+    changed=1
+    install -m 644 "$tmp/gost-site.conf" "$site"
+    nginx -t
+    systemctl restart nginx
+    for host in "$WEB" "$DOCKER"; do
+      timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "$host" -tls1_2 -cipher GOST2012-GOST8912-GOST8912 -verify_hostname "$host" -verify_return_error -CAfile "$TLS/ca.crt" -brief </dev/null
+    done
+    echo 'Оба сайта прошли проверку ГОСТ TLS на ISP.'
+    ;;
+esac
+)
+hq_srv_gost() { configure_gost; }
+hq_cli_gost() { configure_gost; }
+
+br_srv_bacula() (
+  cd /etc/ansible
+base=/var/lib/demo3/bacula
+mkdir -p "$base"
+exec 9>"$base/lock"
+flock -n 9 || exit 1
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+targets=$(ansible-inventory -i hosts --list | python3 -c '
+import sys,json
+v=json.load(sys.stdin)["_meta"]["hostvars"]
+for role in ("hq-srv","hq-cli"):
+ a=[(k,str(w.get("ansible_host",k))) for k,w in v.items() if role in (k.lower().split(".")[0],str(w.get("ansible_host","")).lower().split(".")[0])]
+ if len(a)!=1: sys.exit("Проверь инвентарь для "+role)
+ print(*a[0])')
+read -r srv srvaddr <<< "$(head -1 <<< "$targets")"
+read -r cli cliaddr <<< "$(tail -1 <<< "$targets")"
+remote(){ ansible "$1" -i hosts -b -m shell -a "$2"; }
+put(){ ansible "$1" -i hosts -b -m copy -a "src=$t/$2 dest=/etc/bacula/demo3/$2 mode=0600"; }
+for key in sd fd console db; do
+  [[ -s $base/$key ]] || openssl rand -hex 24 > "$base/$key"
+done
+sd=$(cat "$base/sd"); fd=$(cat "$base/fd"); con=$(cat "$base/console"); db=$(cat "$base/db")
+read -rsp 'Пароль irpoadmin из задания: ' admin
+echo
+[[ -n $admin && $admin != *\"* && $admin != *\\* ]] || exit 1
+remote "$srv" 'apt-get update && apt-get install -y bacula13-director-mysql bacula13-client bacula13-console && install -d -g bacula -m 750 /etc/bacula/demo3'
+remote "$cli" 'apt-get update && { for v in 13 11 9; do if apt-cache show "bacula$v-storage" 2>/dev/null | grep "^Package: bacula$v-storage$" >/dev/null; then break; fi; done; apt-get install -y "bacula$v-storage" "bacula$v-client"; } && install -d -g bacula -m 750 /etc/bacula/demo3 && install -d -o bacula -g bacula -m 750 /backup'
+cat > "$t/catalog.sql" <<SQL
+CREATE DATABASE IF NOT EXISTS demo3_bacula;
+CREATE USER IF NOT EXISTS 'demo3_bacula'@'localhost' IDENTIFIED BY '$db';
+GRANT ALL ON demo3_bacula.* TO 'demo3_bacula'@'localhost';
+SQL
+put "$srv" catalog.sql
+cat > "$t/init-catalog.sh" <<'INIT'
+set -eu
+mysql < /etc/bacula/demo3/catalog.sql
+ready() {
+  mysql demo3_bacula -Nse 'SELECT VersionId FROM Version' | grep -Eq '^[0-9]+$' &&
+    mysql demo3_bacula -e 'SELECT JobId FROM Job LIMIT 0; SELECT FileId FROM File LIMIT 0'
+}
+if ready 2>/dev/null; then exit 0; fi
+files=$(rpm -qal | grep -Ei '/(make_mysql_tables(\.sh)?|mysql\.sql|make_bacula_tables)$' || true)
+helper=$(printf '%s\n' "$files" | grep -Ei '/make_mysql_tables(\.sh)?$' | head -1)
+schema=$(printf '%s\n' "$files" | grep -Ei '/bacula[^ ]*/.*mysql\.sql$' | head -1)
+wrapper=$(printf '%s\n' "$files" | grep '/make_bacula_tables$' | head -1)
+if [[ -f $helper ]]; then
+  db_name=demo3_bacula sh "$helper"
+elif [[ -f $schema ]]; then
+  mysql demo3_bacula < "$schema"
+elif [[ -f $wrapper ]]; then
+  db_name=demo3_bacula sh "$wrapper" mysql
+else
+  echo 'В установленных RPM отсутствуют средства создания каталога Bacula MySQL.' >&2
+  rpm -qa | grep -i bacula >&2
+  exit 1
+fi
+ready
+INIT
+put "$srv" init-catalog.sh
+remote "$srv" 'bash /etc/bacula/demo3/init-catalog.sh'
+cat > "$t/sd.conf" <<CFG
+Storage {
+ Name = irpo-sd
+ Working Directory = /var/lib/bacula
+ Pid Directory = /run/bacula
+}
+Director {
+ Name = irpo-dir
+ Password = "$sd"
+}
+Device {
+ Name = irpo-disk
+ Media Type = File
+ Archive Device = /backup
+ Random Access = yes
+ Removable Media = no
+ Automatic Mount = yes
+ Label Media = yes
+}
+Messages {
+ Name = Standard
+ director = irpo-dir = all
+}
+CFG
+cat > "$t/fd.conf" <<CFG
+Director {
+ Name = irpo-dir
+ Password = "$fd"
+}
+FileDaemon {
+ Name = irpo-fd
+ Working Directory = /var/lib/bacula
+ Pid Directory = /run/bacula
+}
+Messages {
+ Name = Standard
+ director = irpo-dir = all
+}
+CFG
+cat > "$t/dir.conf" <<CFG
+Director {
+ Name = irpo-dir
+ Password = "$con"
+ QueryFile = /etc/bacula/demo3/query.sql
+ Working Directory = /var/lib/bacula
+ Pid Directory = /run/bacula
+ Messages = Standard
+}
+Catalog {
+ Name = irpo-catalog
+ dbname = demo3_bacula
+ dbuser = demo3_bacula
+ dbpassword = "$db"
+}
+Client {
+ Name = irpo-fd
+ Address = 127.0.0.1
+ FDPort = 9102
+ Catalog = irpo-catalog
+ Password = "$fd"
+}
+Storage {
+ Name = irpo-storage
+ Address = "$cliaddr"
+ SDPort = 9103
+ Password = "$sd"
+ Device = irpo-disk
+ Media Type = File
+}
+FileSet {
+ Name = irpo-etc
+ Include {
+  Options {
+   signature = SHA256
+  }
+  File = /etc
+ }
+}
+Pool {
+ Name = irpo
+ Pool Type = Backup
+ Label Format = "irpo-"
+ Maximum Volume Jobs = 1
+ Recycle = no
+ AutoPrune = no
+}
+Messages {
+ Name = Standard
+ console = all
+ catalog = all
+}
+Schedule {
+ Name = irpo-daily
+ Run = Full daily at 23:00
+}
+Job {
+ Name = HQ-SRV-etc
+ Type = Backup
+ Level = Full
+ Client = irpo-fd
+ FileSet = irpo-etc
+ Storage = irpo-storage
+ Pool = irpo
+ Messages = Standard
+ Schedule = irpo-daily
+}
+Job {
+ Name = Restore-etc
+ Type = Restore
+ Client = irpo-fd
+ FileSet = irpo-etc
+ Storage = irpo-storage
+ Pool = irpo
+ Messages = Standard
+ Where = /var/tmp/irpo-restore
+}
+Console {
+ Name = irpoadmin
+ Password = "$admin"
+ JobACL = HQ-SRV-etc, Restore-etc
+ PoolACL = irpo
+ ClientACL = irpo-fd
+ StorageACL = irpo-storage
+ FileSetACL = irpo-etc
+ CatalogACL = irpo-catalog
+ CommandACL = run, restore, wait, status, list, messages, .jobs, .clients, .filesets, .pools, .storage
+}
+CFG
+cat > "$t/console.conf" <<CFG
+Director {
+ Name = irpo-dir
+ Address = localhost
+ DIRport = 9101
+ Password = "$con"
+}
+CFG
+cp "$t/console.conf" "$t/irpoadmin.conf"
+cat >> "$t/irpoadmin.conf" <<CFG
+Console {
+ Name = irpoadmin
+ Password = "$admin"
+}
+CFG
+for f in fd.conf dir.conf console.conf irpoadmin.conf; do put "$srv" "$f"; done
+put "$cli" sd.conf
+start(){ local target=$1 daemon=$2 cfg=$3
+ remote "$target" "set -e; install -d -o bacula -g bacula /var/lib/bacula /run/bacula; bacula-$daemon -t -c /etc/bacula/demo3/$cfg; mkdir -p /etc/systemd/system/bacula-$daemon.service.d; printf '[Service]\\nType=simple\\nExecStartPre=\\nExecStartPre=/usr/sbin/bacula-$daemon -t -c /etc/bacula/demo3/$cfg\\nExecStart=\\nExecStart=/usr/sbin/bacula-$daemon -f -c /etc/bacula/demo3/$cfg\\n' > /etc/systemd/system/bacula-$daemon.service.d/demo3.conf; systemctl daemon-reload; systemctl enable bacula-$daemon; if ! systemctl restart bacula-$daemon || ! systemctl is-active --quiet bacula-$daemon; then journalctl -u bacula-$daemon -n 35 --no-pager >&2; exit 1; fi"
+}
+remote "$srv" 'touch /etc/bacula/demo3/query.sql; chgrp bacula /etc/bacula/demo3/dir.conf /etc/bacula/demo3/fd.conf; chmod 640 /etc/bacula/demo3/dir.conf /etc/bacula/demo3/fd.conf'
+remote "$cli" 'chgrp bacula /etc/bacula/demo3/sd.conf && chmod 640 /etc/bacula/demo3/sd.conf'
+start "$cli" sd sd.conf
+start "$srv" fd fd.conf
+start "$srv" dir dir.conf
+cat > "$t/verify.sh" <<'VERIFY'
+set -eu
+bc(){ bconsole -c /etc/bacula/demo3/console.conf; }
+job(){
+  result=$(printf '%s\n' "$1" | bc)
+  id=$(sed -n 's/.*JobId=\([0-9][0-9]*\).*/\1/p' <<< "$result" | tail -1)
+  [[ -n $id ]] || { echo "$result" >&2; return 1; }
+  printf 'wait jobid=%s\n' "$id" | bc >&2
+  [[ $(mysql -N demo3_bacula -e "SELECT JobStatus FROM Job WHERE JobId=$id") == T ]] || return 1
+  echo "$id"
+}
+id=$(job 'run job=HQ-SRV-etc yes')
+to=$(mktemp -d /var/tmp/irpo-restore.XXXXXX)
+job "restore jobid=$id file=/etc/hosts restorejob=Restore-etc where=$to yes"
+cmp /etc/hosts "$to/etc/hosts"
+echo "Копия JobId=$id проверена восстановлением в $to"
+VERIFY
+put "$srv" verify.sh
+remote "$srv" 'bash /etc/bacula/demo3/verify.sh'
+
+# Keep a root-owned immutable copy of each completed single-job volume.
+remote "$cli" 'set -eu; install -d -m 700 /backup/.protected; for vol in /backup/irpo-*; do test -f "$vol" || exit 1; dst=/backup/.protected/${vol##*/}; if ! test -f "$dst"; then tmp=$(mktemp /backup/.protected/.incoming.XXXXXX); cp --reflink=auto "$vol" "$tmp" && chmod 400 "$tmp" && mv "$tmp" "$dst" || exit 1; fi; chattr +i "$dst"; lsattr "$dst"; done'
+)
+
 br_srv_fleet() (
   cd /etc/ansible
   local srv cli script
@@ -501,6 +869,14 @@ br_srv_fleet() (
   br_srv_ansible
   ansible "$srv" -i hosts -b -m script -a "$script hq-srv check"
   ansible "$cli" -i hosts -b -m script -a "$script hq-cli 3"
+)
+br_srv_gost() (
+  cd /etc/ansible
+  local role target
+  for role in hq-srv hq-cli; do
+    if [[ $role == hq-srv ]]; then target=$(inventory_target "$role" "$HQ_SRV"); else target=$(inventory_target "$role" "$HQ_CLI"); fi
+    ansible "$target" -i hosts -b -m script -a "/root/demo3-fleet.sh $role gost"
+  done
 )
 br_srv_clientcheck() (
   cd /etc/ansible
@@ -539,14 +915,20 @@ REMOTE
   isp_https
   isp_check
   "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv clientcheck'
-  log 'Completed automated steps 1–8. CyberBackup requires the separate installer and console steps in README.'
+  "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv gost'
+  configure_gost
+  local admin
+  IFS= read -rsp 'Пароль irpoadmin из задания: ' admin
+  printf '\n'
+  printf '%s\n' "$admin" | "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv bacula'
+  log 'Пункты 1–9 выполнены.'
 }
 usage() {
   cat <<'HELP'
 Usage: bash demo3.sh ROLE STEP
   hq-srv 3 | ca | atop | cups | fail2ban | backup | check
   br-srv 3 | import | ansible | check
-  isp    all (coordinate tasks 1-8) | 3 | proxy | https | check
+  isp    all (coordinate tasks 1-9) | 3 | proxy | https | check
   hq-cli 3 | trust | cups | backup | check
 Recommended order: hq-srv 3; br-srv import; isp proxy; isp https;
                    hq-cli 3; br-srv ansible; then backup on both hosts.
