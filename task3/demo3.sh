@@ -900,6 +900,7 @@ br_srv_fleet() (
   script=/root/demo3-fleet.sh
   srv=$(inventory_target hq-srv "$HQ_SRV")
   cli=$(inventory_target hq-cli "$HQ_CLI")
+  ansible "$srv,$cli" -i hosts -b -m raw -a "/usr/bin/python3 -c 'import json' || (apt-get update && apt-get install -y python3 && /usr/bin/python3 -c 'import json')"
   ansible "$srv,$cli" -i hosts -b -m command -a 'id -u'
   mount_iso
   br_srv_import
@@ -994,6 +995,7 @@ main() {
   # Preserve exit status of the real command, not just tee; no history deletion.
   touch "$logfile"; chmod 600 "$logfile"
   exec > >(tee -a "$logfile") 2>&1
+  if [[ $ROLE == br-srv ]]; then export ANSIBLE_PYTHON_INTERPRETER=/usr/bin/python3; fi
   plan
   if [[ $STEP == 3 ]]; then
     case "$ROLE" in
