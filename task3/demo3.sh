@@ -661,7 +661,7 @@ br_srv_bacula() (
 base=/var/lib/demo3/bacula
 mkdir -p "$base"
 exec 9>"$base/lock"
-flock -n 9 || exit 1
+flock -n 9 || die "На BR-SRV уже выполняется настройка Bacula"
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 targets=$(ansible-inventory -i hosts --list | python3 -c '
@@ -679,9 +679,9 @@ for key in sd fd console db; do
   [[ -s $base/$key ]] || openssl rand -hex 24 > "$base/$key"
 done
 sd=$(cat "$base/sd"); fd=$(cat "$base/fd"); con=$(cat "$base/console"); db=$(cat "$base/db")
-read -rsp 'Пароль irpoadmin из задания: ' admin
+IFS= read -rsp 'Пароль irpoadmin из задания: ' admin || die 'BR-SRV не получил пароль irpoadmin'
 echo
-[[ -n $admin && $admin != *\"* && $admin != *\\* ]] || exit 1
+[[ -n $admin && $admin != *\"* && $admin != *\\*  ]] || die 'Пароль irpoadmin пуст или содержит двойную кавычку либо обратную косую черту'
 remote "$srv" 'apt-get update && apt-get install -y bacula13-director-mysql bacula13-client bacula13-console && install -d -g bacula -m 750 /etc/bacula/demo3'
 remote "$cli" 'apt-get update && { for v in 13 11 9; do if apt-cache show "bacula$v-storage" 2>/dev/null | grep "^Package: bacula$v-storage$" >/dev/null; then break; fi; done; apt-get install -y "bacula$v-storage" "bacula$v-client"; } && install -d -g bacula -m 750 /etc/bacula/demo3 && install -d -o bacula -g bacula -m 750 /backup'
 cat > "$t/catalog.sql" <<SQL
@@ -968,6 +968,7 @@ REMOTE
   local admin
   IFS= read -rsp 'Пароль irpoadmin из задания: ' admin
   printf '\n'
+  [[ -n $admin ]] || die 'Введи пароль irpoadmin из задания'
   printf '%s\n' "$admin" | "${transport[@]}" 'sudo -n bash /root/demo3-fleet.sh br-srv bacula'
   log "Пункты 1–9 выполнены. HTTPS: ГОСТ."
 }
