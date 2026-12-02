@@ -655,25 +655,49 @@ case "$ROLE" in
 esac
 )
 hq_srv_gost() { configure_gost; }
-# Import the same trusted lab CA into the actual browser user's CryptoPro store.
-# Ansible runs as root: uRoot must be populated as the GUI user, not root.
+# Import the trusted lab CA as the actual browser user, not as root.
+hq_cli_certmgr_user() {
+  if (( EUID == 0 )); then
+    (cd "$browser_home" && runuser -u "$browser_user" -- env -i HOME="$browser_home" USER="$browser_user" LOGNAME="$browser_user" PATH=/usr/bin:/bin LANG=C bash -c 'umask 022; exec "$@"' _ "$certmgr" "$@")
+  else
+    (umask 022; "$certmgr" "$@")
+  fi
+}
 hq_cli_gost_user() {
-  local browser_user=${GOST_BROWSER_USER:-user}
-  local certmgr=/opt/cprocsp/bin/amd64/certmgr
-  local ca=/etc/pki/ca-trust/source/anchors/au-team-demo3-gost.crt
-  local uid fingerprint listing
-  uid=$(id -u "$browser_user") || die "Пользователь браузера $browser_user не найден; задай GOST_BROWSER_USER."
-  [[ $uid != 0 ]] || die 'GOST_BROWSER_USER must not be root'
-  [[ -x $certmgr && -s $ca ]] || die 'Сначала выполни hq-cli gost (нужны certmgr и ГОСТ CA).'
+  local browser_user browser_home certmgr ca uid fingerprint listing output
+  certmgr=/opt/cprocsp/bin/amd64/certmgr
+  ca=/etc/pki/ca-trust/source/anchors/au-team-demo3-gost.crt
+  if (( EUID == 0 )); then
+    browser_user=${GOST_BROWSER_USER:-user}
+  else
+    browser_user=$(id -un)
+  fi
+  uid=$(id -u "$browser_user") || die "Пользователь $browser_user не найден; задай GOST_BROWSER_USER."
+  [[ $uid != 0 ]] || die 'Нужен обычный пользователь браузера, не root.'
+  browser_home=$(getent passwd "$browser_user" | cut -d: -f6)
+  [[ -d $browser_home && -x $certmgr && -r $ca && -s $ca ]] || die 'Нужны домашний каталог пользователя, certmgr и ГОСТ CA (hq-cli gost).'
   fingerprint=$(openssl x509 -in "$ca" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')
   [[ $fingerprint =~ ^[[:xdigit:]]{40}$ ]] || die 'Не удалось получить отпечаток ГОСТ CA'
-  if listing=$(cd / && runuser -u "$browser_user" -- "$certmgr" -list -store uRoot -thumbprint "$fingerprint" 2>&1) &&
-     printf '%s\n' "$listing" | tr -d '[:space:]:' | grep -Fi "$fingerprint" >/dev/null; then
-    log "ГОСТ CA уже находится в uRoot пользователя $browser_user"
-  else
-    (cd / && runuser -u "$browser_user" -- "$certmgr" -inst -store uRoot -file "$ca")
-    log "ГОСТ CA установлен в uRoot пользователя $browser_user"
+  openssl x509 -in "$ca" -noout -checkend 0 || die 'Срок действия ГОСТ CA истёк'
+  log "Импорт ГОСТ CA: пользователь=$browser_user UID=$uid HOME=$browser_home SHA1=$fingerprint"
+  # The CA was already verified by the deployment step. Do not wait for a TTY prompt.
+  if ! output=$(hq_cli_certmgr_user -inst -store uRoot -file "$ca" -silent 2>&1); then
+    printf '%s\n' "$output"
+    die 'certmgr завершился ошибкой при импорте в uRoot'
   fi
+  printf '%s\n' "$output"
+  # Verify by reading the real user store AFTER import, not by trusting the install message.
+  if ! listing=$(hq_cli_certmgr_user -list -store uRoot -thumbprint "$fingerprint" 2>&1); then
+    printf '%s\n' "$listing"
+    die 'Не удалось прочитать uRoot пользователя'
+  fi
+  printf '%s\n' "$listing"
+  printf '%s\n' "$listing" | grep -Eiq 'ErrorCode:[[:space:]]*0x00000000' || die 'certmgr не подтвердил успешное чтение uRoot'
+  if ! printf '%s\n' "$listing" | grep -Ei 'SHA1 (Hash|Thumbprint)' | tr -d '[:space:]:' | grep -Fi "$fingerprint" >/dev/null; then
+    die 'Отпечаток нужного ГОСТ CA не найден в uRoot после импорта'
+  fi
+  log "Проверено: нужный ГОСТ CA находится в uRoot пользователя $browser_user"
+  warn 'Это проверка хранилища, не браузера. Полностью закрой и заново открой браузер с поддержкой ГОСТ.'
 }
 hq_cli_gost() { configure_gost; }
 
@@ -1010,6 +1034,12 @@ main() {
   ROLE=${1:-}; STEP=${2:-}
   if [[ -z $ROLE || -z $STEP || $ROLE == -h || $ROLE == --help ]]; then usage; return 0; fi
   case "$ROLE" in isp|hq-srv|br-srv|hq-cli) ;; *) usage; die 'Unknown role';; esac
+  # Allow the isolated certificate repair from the actual desktop user session.
+  if [[ $ROLE == hq-cli && $STEP == gost_user && $EUID != 0 ]]; then
+    [[ $(hostname -s | tr '[:upper:]' '[:lower:]') == hq-cli ]] || die 'Run on HQ-CLI'
+    hq_cli_gost_user
+    return
+  fi
   [[ $EUID == 0 ]] || die 'Run as root: su -'
   local actual; actual=$(hostname -s | tr '[:upper:]' '[:lower:]')
   if [[ $actual != "$ROLE" && ${ALLOW_ROLE_MISMATCH:-0} != 1 ]]; then die "Hostname=$actual, requested role=$ROLE. Check machine or set ALLOW_ROLE_MISMATCH=1."; fi
