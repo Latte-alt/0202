@@ -5,7 +5,7 @@
 Подключи Additional.iso к BR-SRV. На ISP под root вставь:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/098fff0508556e5a13772d3ea5a1b4f7f26308b0/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh isp all
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/39cc132dceb0f17c783653ca20fca65bf0376de6/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh isp all
 ```
 
 Это единственная команда для обычного запуска. Команды по отдельным машинам ниже нужны для диагностики. Повторный запуск шага `isp 3` вернёт прокси к промежуточной конфигурации RSA.
@@ -113,6 +113,14 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh 
 
 ```bash
 awk '/=== br-srv bacula ===/{active=1; n=0; found=0} active && !found {buf[n++%8]=substr($0,1,240); if (/\[FAIL\]|FAILED!|UNREACHABLE!/) found=1} END {for(i=(n>8?n-8:0);i<n;i++) print buf[i%8]}' /root/demo_isp_task3.log
+```
+
+## Повторить только Bacula
+
+На BR-SRV под root выполни команду и введи пароль irpoadmin из задания. При вводе символы скрыты.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/39cc132dceb0f17c783653ca20fca65bf0376de6/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh br-srv bacula
 ```
 
 ## Пункт 9. Bacula 13
