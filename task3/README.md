@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/e8e4c71d7e3d004801e8
 Подключи Additional.iso к BR-SRV. На ISP под root вставь:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/52cefa2f89c64404792c6b337266e94e6b357440/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh isp all
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/e8a2208ffe1a3a95560dd97cc2c0217957c29d04/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh isp all
 ```
 
 Это единственная команда для обычного запуска. Команды по отдельным машинам ниже нужны для диагностики. Повторный запуск шага `isp 3` вернёт прокси к промежуточной конфигурации RSA.
@@ -24,13 +24,13 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/52cefa2f89c64404792c
 
 ### Повторить только импорт ГОСТ CA в профиль браузера HQ-CLI
 
-Если остальной стенд уже настроен, на HQ-CLI под root скопируй одну строку. Она не перевыпускает сертификаты и не трогает остальные задания:
+Если остальной стенд уже настроен, на HQ-CLI открой терминал прямо из графического сеанса пользователя браузера (не root). Команда проверяет импорт по отпечатку сертификата и не трогает остальные задания:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/52cefa2f89c64404792c6b337266e94e6b357440/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh hq-cli gost_user
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/e8a2208ffe1a3a95560dd97cc2c0217957c29d04/task3/demo3.sh -o ~/demo3.sh && bash ~/demo3.sh hq-cli gost_user
 ```
 
-По умолчанию сертификат устанавливается в uRoot пользователя `user`. Для другого уже существующего пользователя укажи `GOST_BROWSER_USER=логин bash /root/demo3.sh hq-cli gost_user`. Полностью перезапусти Яндекс Браузер; если поддержка ГОСТ отключена, включи её в `browser://settings/system`.
+При запуске из графического сеанса используется текущий пользователь. При автоматическом запуске от root используется `user` (можно задать GOST_BROWSER_USER). Если проверка отпечатка не прошла, пришли вывод команды; если прошла, но браузер не открывает сайт, пришли точный код ошибки браузера. Полностью перезапусти Яндекс Браузер; если поддержка ГОСТ отключена, включи её в `browser://settings/system`.
 
 После завершения перезапусти браузер с поддержкой ГОСТ на HQ-CLI. Открой `https://web.au-team.irpo` и войди под WEB. Затем открой `https://docker.au-team.irpo` — должно появиться testapp. Проверь, что браузер доверяет сертификату на обоих сайтах.
 
