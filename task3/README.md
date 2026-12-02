@@ -107,7 +107,7 @@ DNS: web.au-team.irpo → ISP (172.16.2.1), docker.au-team.irpo → ISP (172.16.
 На BR-SRV под root выполни команду и введи пароль irpoadmin из задания. При вводе символы скрыты.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/39cc132dceb0f17c783653ca20fca65bf0376de6/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh br-srv bacula
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/9b104b23906596c04b0818b2e640792416f4ce25/task3/bacula-lab.sh -o /root/bacula-lab.sh && grep -Fq -- '-e ansible_python_interpreter=/usr/bin/python3' /root/bacula-lab.sh && bash /root/bacula-lab.sh
 ```
 
 ## Пункт 9. Bacula 13
@@ -115,7 +115,7 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/39cc132dceb0f17c7836
 На BR-SRV под root выполни одну строку:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/bacula-lab.sh -o /root/bacula-lab.sh && bash /root/bacula-lab.sh
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/9b104b23906596c04b0818b2e640792416f4ce25/task3/bacula-lab.sh -o /root/bacula-lab.sh && grep -Fq -- '-e ansible_python_interpreter=/usr/bin/python3' /root/bacula-lab.sh && bash /root/bacula-lab.sh
 ```
 
 Введи пароль irpoadmin из задания. Нужны работающий инвентарь Ansible для HQ-SRV и HQ-CLI, доступ к пакетам ALT и локальный административный доступ root к MariaDB на HQ-SRV через mysql. Скрипт выделяет каталог demo3_bacula, настраивает Director и агент на HQ-SRV, службу хранения в /backup на HQ-CLI и ежедневный план для /etc. Пул irpo и ACL консоли irpoadmin задают область администрирования. На этапе проверки выполняется полная копия и восстановление /etc/hosts в отдельный каталог. После проверки том копируется в /backup/.protected с атрибутом immutable. Это защита копии от изменения обычным процессом, root на хранилище может снять атрибут. Новые тома попадают в защищённый каталог при повторном запуске сценария. Для отчёта сохрани JobId, путь восстановления и вывод lsattr. Проверка на реальных ВМ требуется.
