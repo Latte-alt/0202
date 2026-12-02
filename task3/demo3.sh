@@ -635,8 +635,19 @@ case "$ROLE" in
     install -m 644 "$tmp/gost-site.conf" "$site"
     nginx -t
     systemctl restart nginx
+    local address attempt
     for host in "$WEB" "$DOCKER"; do
-      timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "$host" -tls1_2 -cipher GOST2012-GOST8912-GOST8912 -verify_hostname "$host" -verify_return_error -CAfile "$TLS/ca.crt" -brief </dev/null
+      if [[ $host == "$WEB" ]]; then address=$ISP_BR; else address=$ISP_HQ; fi
+      for ((attempt=1; attempt<=15; attempt++)); do
+        if timeout 1 bash -c 'exec 3<>"/dev/tcp/$1/443"' _ "$address" 2>/dev/null; then break; fi
+        sleep 1
+      done
+      if (( attempt > 15 )); then
+        ss -ltn >&2 || :
+        journalctl -u nginx -n 20 --no-pager >&2 || :
+        die "nginx не принимает HTTPS на $address:443 ($host)"
+      fi
+      timeout 10 openssl s_client -connect "$address:443" -servername "$host" -tls1_2 -cipher GOST2012-GOST8912-GOST8912 -verify_hostname "$host" -verify_return_error -CAfile "$TLS/ca.crt" -brief </dev/null
     done
     echo 'Оба сайта прошли проверку ГОСТ TLS на ISP.'
     ;;
