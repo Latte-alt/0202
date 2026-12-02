@@ -5,7 +5,7 @@
 Подключи Additional.iso к BR-SRV. На ISP под root вставь:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/098fff0508556e5a13772d3ea5a1b4f7f26308b0/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh isp all
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/39cc132dceb0f17c783653ca20fca65bf0376de6/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh isp all
 ```
 
 Это единственная команда для обычного запуска. Команды по отдельным машинам ниже нужны для диагностики. Повторный запуск шага `isp 3` вернёт прокси к промежуточной конфигурации RSA.
@@ -101,6 +101,14 @@ DNS: web.au-team.irpo → ISP (172.16.2.1), docker.au-team.irpo → ISP (172.16.
 Если в каталоге playbook несколько YAML, выберите оригинальный инвентаризационный плейбук: `PLAYBOOK=/mnt/add/playbook/имя.yml bash demo3.sh br-srv ansible`. Скрипт использует существующий /etc/ansible/hosts, ограничивает запуск HQ-SRV и HQ-CLI. Он проверяет наличие двух файлов, но содержимое нужно сверить вручную. Если в оригинальном плейбуке другой шаблон имён хостов, его нужно адаптировать к инвентарю, не заменяя исходный незаметно.
 
 Поэтапные команды из таблицы настраивают промежуточный HTTPS с RSA. Итоговую конфигурацию ГОСТ применяет общий запуск с ISP. При первой связи SSH принимает новый ключ (сравнить отпечаток с HQ-SRV); изменённый ключ не принимается. Проверить доступ к 2027 до запуска Fail2ban; при необходимости `CA_SSH_HOST=192.168.0.2` или фактический адрес. Для CUPS разрешено печатать из маршрутизируемых подсетей лабораторного стенда (не выставлять этот порт в интернет); локальные персональные настройки печати могут переопределить системный принтер.
+
+## Повторить только Bacula
+
+На BR-SRV под root выполни команду и введи пароль irpoadmin из задания. При вводе символы скрыты.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/39cc132dceb0f17c783653ca20fca65bf0376de6/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh br-srv bacula
+```
 
 ## Пункт 9. Bacula 13
 
