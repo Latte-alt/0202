@@ -16,6 +16,21 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/e8e4c71d7e3d004801e8
 curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/e8e4c71d7e3d004801e832ecf6376404babe44d3/task3/check3.sh -o /root/check3.sh && bash /root/check3.sh
 ```
 
+### КриптоПро и браузер на HQ-CLI
+
+Если обе проверки OpenSSL успешны, а браузер показывает ERR_SSL_VERSION_OR_CIPHER_MISMATCH, выполни в терминале обычного пользователя HQ-CLI:
+
+```bash
+rpm -qa | grep -Ei 'yandex-browser|lsb-cprocsp.*(curl|capilite|kc1)'
+if [ -x /opt/cprocsp/bin/amd64/curl ]; then
+  for host in web docker; do
+    /opt/cprocsp/bin/amd64/curl -sS --max-time 12 -o /dev/null -w "$host HTTP %{http_code}\\n" "https://$host.au-team.irpo/"
+  done
+else
+  echo 'curl КриптоПро отсутствует'
+fi
+```
+
 ## Одна команда на весь стенд (пункты 1–9)
 
 Подключи Additional.iso к BR-SRV. На ISP под root вставь:
