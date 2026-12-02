@@ -1,5 +1,13 @@
 # Демоэкзамен 09.02.06 — Задание 3 (ALT Linux 11.1)
 
+## Проверить сайты и задание с ISP
+
+Под root на ISP скопируй строку. В выводе найди ISP WEB, ISP Docker, HQ-CLI WEB и HQ-CLI Docker. WEB ожидает HTTP 401 до ввода пароля, Docker — HTTP 2xx. Журнал на ISP: /root/task3-check.log.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/e8e4c71d7e3d004801e832ecf6376404babe44d3/task3/check3.sh -o /root/check3.sh && bash /root/check3.sh
+```
+
 ## Одна команда на весь стенд (пункты 1–9)
 
 Подключи Additional.iso к BR-SRV. На ISP под root вставь:
