@@ -8,6 +8,14 @@
 curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/e8e4c71d7e3d004801e832ecf6376404babe44d3/task3/check3.sh -o /root/check3.sh && bash /root/check3.sh
 ```
 
+## Проверка браузера на HQ-CLI
+
+Открой терминал на HQ-CLI под root и скопируй команду. Она проверит оба сайта с клиента и наличие certmgr. Для диагностики браузера нужны строки с адресами, HTTP, HQ-CLI WEB, HQ-CLI Docker и КриптоПро.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/e8e4c71d7e3d004801e832ecf6376404babe44d3/task3/check3.sh -o /root/check3.sh && bash /root/check3.sh
+```
+
 ## Одна команда на весь стенд (пункты 1–9)
 
 Подключи Additional.iso к BR-SRV. На ISP под root вставь:
