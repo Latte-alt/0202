@@ -5,7 +5,7 @@
 Подключи Additional.iso к BR-SRV. На ISP под root вставь:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh isp all
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/098fff0508556e5a13772d3ea5a1b4f7f26308b0/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh isp all
 ```
 
 Это единственная команда для обычного запуска. Команды по отдельным машинам ниже нужны для диагностики. Повторный запуск шага `isp 3` вернёт прокси к промежуточной конфигурации RSA.
