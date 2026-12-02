@@ -120,7 +120,7 @@ awk '/=== br-srv bacula ===/{active=1; n=0; found=0} active && !found {buf[n++%8
 На BR-SRV под root выполни команду и введи пароль irpoadmin из задания. При вводе символы скрыты.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/39cc132dceb0f17c783653ca20fca65bf0376de6/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh br-srv bacula
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/9b104b23906596c04b0818b2e640792416f4ce25/task3/bacula-lab.sh -o /root/bacula-lab.sh && grep -Fq -- '-e ansible_python_interpreter=/usr/bin/python3' /root/bacula-lab.sh && bash /root/bacula-lab.sh
 ```
 
 ## Пункт 9. Bacula 13
@@ -128,7 +128,7 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/39cc132dceb0f17c7836
 **Первый и повторный запуск.** В Proxmox открой консоль **BR-SRV**, войди под `root` и скопируй строку целиком. Она скачивает текущую версию из ветки `main` и сразу запускает её.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/bacula-lab.sh -o /root/bacula-lab.sh && bash /root/bacula-lab.sh
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/9b104b23906596c04b0818b2e640792416f4ce25/task3/bacula-lab.sh -o /root/bacula-lab.sh && grep -Fq -- '-e ansible_python_interpreter=/usr/bin/python3' /root/bacula-lab.sh && bash /root/bacula-lab.sh
 ```
 
 **Если на HQ-SRV упал `bacula-dir.service`**, сначала с BR-SRV получи состояние службы и журнал. Команда ничего не перезапускает:
