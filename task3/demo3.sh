@@ -516,7 +516,7 @@ gost_cert() {
 }
 verify_leaf() {
   gost_cert "$1/$2.crt" &&
-    openssl verify -purpose sslserver -verify_hostname "$2" -CAfile "$1/ca.crt" "$1/$2.crt" &&
+    openssl verify -engine gost -purpose sslserver -verify_hostname "$2" -CAfile "$1/ca.crt" "$1/$2.crt" &&
     openssl x509 -in "$1/$2.crt" -checkend 86400 -noout
 }
 issue() {
@@ -528,12 +528,14 @@ issue() {
   trap "rm -rf -- $(printf '%q' "$stage"); rm -rf -- $(printf '%q' "$tmp")" EXIT
   if [[ ! -s $CA/ca.key || ! -s $CA/ca.crt ]] ||
     ! gost_cert "$CA/ca.crt" ||
-    ! openssl verify -check_ss_sig -CAfile "$CA/ca.crt" "$CA/ca.crt" ||
+    ! openssl x509 -in "$CA/ca.crt" -checkend 86400 -noout ||
+    [[ $(openssl x509 -in "$CA/ca.crt" -noout -subject -nameopt RFC2253) != "subject=CN=hq-srv.$DOMAIN,O=$DOMAIN,C=RU" ]] ||
+    ! openssl verify -engine gost -check_ss_sig -CAfile "$CA/ca.crt" "$CA/ca.crt" ||
     ! cmp -s <(openssl pkey -in "$CA/ca.key" -pubout) <(openssl x509 -in "$CA/ca.crt" -pubkey -noout); then
-    openssl genpkey -algorithm gost2012_256 -pkeyopt paramset:TCA -out "$stage/ca.key"
-    openssl req -new -x509 -key "$stage/ca.key" -md_gost12_256 -days 3650 -subj '/CN=AU-TEAM GOST Root CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -out "$stage/ca.crt"
+    openssl genpkey -algorithm gost2012_256 -pkeyopt paramset:TCB -out "$stage/ca.key"
+    openssl req -new -x509 -key "$stage/ca.key" -md_gost12_256 -days 30 -subj "/C=RU/O=$DOMAIN/CN=hq-srv.$DOMAIN" -addext subjectKeyIdentifier=hash -addext authorityKeyIdentifier=keyid:always -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -out "$stage/ca.crt"
     gost_cert "$stage/ca.crt"
-    openssl verify -check_ss_sig -CAfile "$stage/ca.crt" "$stage/ca.crt"
+    openssl verify -engine gost -check_ss_sig -CAfile "$stage/ca.crt" "$stage/ca.crt"
     mv "$stage/ca.key" "$stage/ca.crt" "$CA/"
   fi
   ln -s "$CA/ca.crt" "$stage/ca.crt"
@@ -541,8 +543,8 @@ issue() {
     if [[ -s $CA/$host.key && -s $CA/$host.crt ]] &&
       verify_leaf "$CA" "$host" &&
       cmp -s <(openssl pkey -in "$CA/$host.key" -pubout) <(openssl x509 -in "$CA/$host.crt" -pubkey -noout); then continue; fi
-    openssl genpkey -algorithm gost2012_256 -pkeyopt paramset:TCA -out "$stage/$host.key"
-    openssl req -new -key "$stage/$host.key" -md_gost12_256 -subj "/CN=$host" -out "$stage/site.csr"
+    openssl genpkey -algorithm gost2012_256 -pkeyopt paramset:A -out "$stage/$host.key"
+    openssl req -new -md_gost12_256 -key "$stage/$host.key" -md_gost12_256 -subj "/C=RU/O=$DOMAIN/CN=$host" -out "$stage/site.csr"
     printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyAgreement\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' "$host" > "$stage/extensions"
     openssl x509 -req -in "$stage/site.csr" -CA "$CA/ca.crt" -CAkey "$CA/ca.key" -CAcreateserial -md_gost12_256 -days 30 -extfile "$stage/extensions" -out "$stage/$host.crt"
     verify_leaf "$stage" "$host"
@@ -559,10 +561,20 @@ case "$ROLE" in
   hq-cli)
     fetch_ca_file "${CA_SSH_HOST:-$HQ_SRV}" ca.crt "$tmp/ca.crt"
     gost_cert "$tmp/ca.crt"
-    openssl verify -check_ss_sig -CAfile "$tmp/ca.crt" "$tmp/ca.crt"
+    openssl verify -engine gost -check_ss_sig -CAfile "$tmp/ca.crt" "$tmp/ca.crt"
     install -d /etc/pki/ca-trust/source/anchors
     install -m 644 "$tmp/ca.crt" /etc/pki/ca-trust/source/anchors/au-team-demo3-gost.crt
     update-ca-trust extract
+    local certmgr=/opt/cprocsp/bin/amd64/certmgr installer
+    if [[ ! -x $certmgr ]]; then
+      pkg cryptopro-preinstall
+      mkdir "$tmp/csp"
+      tar -xf /root/demo3-csp.tgz -C "$tmp/csp"
+      installer=$(firstfile "$tmp/csp" install.sh)
+      [[ -n $installer ]] || die 'В архиве КриптоПро не найден install.sh'
+      (cd "$(dirname "$installer")"; bash ./install.sh </dev/null)
+    fi
+    "$certmgr" -inst -store mRoot -file "$tmp/ca.crt"
     echo 'ГОСТ CA добавлен. Перезапусти браузер с поддержкой ГОСТ.'
     ;;
   isp)
@@ -875,6 +887,15 @@ br_srv_gost() (
   local role target
   for role in hq-srv hq-cli; do
     if [[ $role == hq-srv ]]; then target=$(inventory_target "$role" "$HQ_SRV"); else target=$(inventory_target "$role" "$HQ_CLI"); fi
+    if [[ $role == hq-cli ]]; then
+      if ! ansible "$target" -i hosts -b -m command -a 'test -x /opt/cprocsp/bin/amd64/certmgr'; then
+        local archive
+        mount_iso
+        archive=$(find "$ISO" -type f \( -iname '*linux*amd64*.tgz' -o -iname '*linux*adm64*.tgz' -o -iname '*linux*amd64*.tar.gz' \) -print -quit)
+        [[ -n $archive ]] || die "На Additional.iso не найден архив КриптоПро linux-amd64"
+        ansible "$target" -i hosts -b -m copy -a "src='$archive' dest=/root/demo3-csp.tgz mode=0600"
+      fi
+    fi
     ansible "$target" -i hosts -b -m script -a "/root/demo3-fleet.sh $role gost"
   done
 )
