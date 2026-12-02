@@ -590,7 +590,8 @@ case "$ROLE" in
       (cd "$(dirname "$installer")"; bash ./install.sh </dev/null)
     fi
     "$certmgr" -inst -store mRoot -file "$tmp/ca.crt"
-    echo 'ГОСТ CA добавлен. Перезапусти браузер с поддержкой ГОСТ.'
+    hq_cli_gost_user
+    echo 'ГОСТ CA добавлен в систему и uRoot пользователя. Перезапусти браузер с поддержкой ГОСТ.'
     ;;
   isp)
     # Keep the working RSA files available and restore the active config on failure.
@@ -654,6 +655,26 @@ case "$ROLE" in
 esac
 )
 hq_srv_gost() { configure_gost; }
+# Import the same trusted lab CA into the actual browser user's CryptoPro store.
+# Ansible runs as root: uRoot must be populated as the GUI user, not root.
+hq_cli_gost_user() {
+  local browser_user=${GOST_BROWSER_USER:-user}
+  local certmgr=/opt/cprocsp/bin/amd64/certmgr
+  local ca=/etc/pki/ca-trust/source/anchors/au-team-demo3-gost.crt
+  local uid fingerprint listing
+  uid=$(id -u "$browser_user") || die "Пользователь браузера $browser_user не найден; задай GOST_BROWSER_USER."
+  [[ $uid != 0 ]] || die 'GOST_BROWSER_USER must not be root'
+  [[ -x $certmgr && -s $ca ]] || die 'Сначала выполни hq-cli gost (нужны certmgr и ГОСТ CA).'
+  fingerprint=$(openssl x509 -in "$ca" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')
+  [[ $fingerprint =~ ^[[:xdigit:]]{40}$ ]] || die 'Не удалось получить отпечаток ГОСТ CA'
+  if listing=$(cd / && runuser -u "$browser_user" -- "$certmgr" -list -store uRoot -thumbprint "$fingerprint" 2>&1) &&
+     printf '%s\n' "$listing" | tr -d '[:space:]:' | grep -Fi "$fingerprint" >/dev/null; then
+    log "ГОСТ CA уже находится в uRoot пользователя $browser_user"
+  else
+    (cd / && runuser -u "$browser_user" -- "$certmgr" -inst -store uRoot -file "$ca")
+    log "ГОСТ CA установлен в uRoot пользователя $browser_user"
+  fi
+}
 hq_cli_gost() { configure_gost; }
 
 br_srv_bacula() (
@@ -978,7 +999,7 @@ Usage: bash demo3.sh ROLE STEP
   hq-srv 3 | ca | atop | cups | fail2ban | backup | check
   br-srv 3 | import | ansible | check
   isp    all (coordinate tasks 1-9) | 3 | proxy | https | check
-  hq-cli 3 | trust | cups | backup | check
+  hq-cli 3 | trust | gost | gost_user | cups | backup | check
 Recommended order: hq-srv 3; br-srv import; isp proxy; isp https;
                    hq-cli 3; br-srv ansible; then backup on both hosts.
 Full 3 excludes CyberBackup installer and manual acceptance tests.
