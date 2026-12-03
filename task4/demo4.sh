@@ -3,9 +3,19 @@ set -Eeuo pipefail
 trap 'echo "Ошибка на строке $LINENO" >&2' ERR
 [[ $EUID == 0 ]] || { echo 'Выполни под root'; exit 1; }
 role=$(hostname -s | tr A-Z a-z)
+ensure_journal_unit() {
+  local unit=$1
+  if ! systemctl cat "$unit" >/dev/null 2>&1; then
+    echo "Устанавливаю systemd-journal-remote для $unit на $(hostname -s)"
+    apt-get update </dev/null
+    apt-get install -y systemd-journal-remote </dev/null
+    systemctl daemon-reload
+    systemctl cat "$unit" >/dev/null
+  fi
+}
 units=/etc/systemd/system
 if [[ $role == hq-srv && ${1:-} == receiver ]]; then
-  systemctl cat systemd-journal-remote.socket >/dev/null
+  ensure_journal_unit systemd-journal-remote.socket
   binary=$(command -v systemd-journal-remote || find /usr/lib/systemd /lib/systemd -name systemd-journal-remote -type f -print -quit)
   [[ -x $binary ]]
   getent group audit_team >/dev/null || groupadd audit_team
@@ -57,7 +67,7 @@ EOF
 fi
 [[ $role == hq-cli ]] || { echo 'Начни на HQ-CLI'; exit 1; }
 host=${HQ_SRV:-hq-srv.au-team.irpo}
-systemctl cat systemd-journal-upload.service >/dev/null
+ensure_journal_unit systemd-journal-upload.service
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 sshcmd=(ssh -o ControlMaster=auto -o ControlPersist=60 -o "ControlPath=$tmp/ssh" -p "${SSH_PORT:-2027}" "sshuser@$host")
