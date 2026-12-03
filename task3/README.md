@@ -1,19 +1,11 @@
-# Демоэкзамен 09.02.06 — Задание 3 (ALT Linux 11.1)
-
-## Проверить сайты и задание с ISP
-
-Под root на ISP скопируй строку. В выводе найди ISP WEB, ISP Docker, HQ-CLI WEB и HQ-CLI Docker. WEB ожидает HTTP 401 до ввода пароля, Docker — HTTP 2xx. Журнал на ISP: /root/task3-check.log.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/e8e4c71d7e3d004801e832ecf6376404babe44d3/task3/check3.sh -o /root/check3.sh && bash /root/check3.sh
-```
+# Задание 3
 
 ## Одна команда на весь стенд (пункты 1–9)
 
 Подключи Additional.iso к BR-SRV. На ISP под root вставь:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/e8a2208ffe1a3a95560dd97cc2c0217957c29d04/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh isp all
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh isp all
 ```
 
 Это единственная команда для обычного запуска. Команды по отдельным машинам ниже нужны для диагностики. Повторный запуск шага `isp 3` вернёт прокси к промежуточной конфигурации RSA.
@@ -27,7 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/e8a2208ffe1a3a95560d
 Если остальной стенд уже настроен, на HQ-CLI открой терминал прямо из графического сеанса пользователя браузера (не root). Команда проверяет импорт по отпечатку сертификата и не трогает остальные задания:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/e8a2208ffe1a3a95560dd97cc2c0217957c29d04/task3/demo3.sh -o ~/demo3.sh && bash ~/demo3.sh hq-cli gost_user
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o ~/demo3.sh && bash ~/demo3.sh hq-cli gost_user
 ```
 
 При запуске из графического сеанса используется текущий пользователь. При автоматическом запуске от root используется `user` (можно задать GOST_BROWSER_USER). Если проверка отпечатка не прошла, пришли вывод команды; если прошла, но браузер не открывает сайт, пришли точный код ошибки браузера. Полностью перезапусти Яндекс Браузер; если поддержка ГОСТ отключена, включи её в `browser://settings/system`.
@@ -38,119 +30,123 @@ ISP подключается к BR-SRV через проброс порта 2027
 
 Общий запуск проверяет исходный HTTPS, выпускает ГОСТ-сертификаты и проверяет подключения к обоим сайтам по ГОСТ перед настройкой Bacula. Когда на ISP появится запрос, введи пароль irpoadmin из задания. Скрипт проверит копию восстановлением /etc/hosts. Вход доменного пользователя и печать страницы проверь с HQ-CLI.
 
-Продолжение подхода [demo0202](https://github.com/altlinuxPROsto/demo0202): одна команда на машину, отдельные подшаги, проверки и отчёты. Скрипт не изменяет Задания 1 и 2, адреса, маршрутизацию, Docker, базу данных или историю команд. Исходный репозиторий не изменён.
+## Проверить сайты и задание с ISP
 
-## 1. Подготовка
-
-- Задание 2 должно быть выполнено: Samba DC на BR-SRV, HQ-CLI в домене, оба сайта, DNS, пробросы портов 8080 и 2027, Ansible и доступ sshuser с sudo без пароля на HQ-SRV.
-- Подключить Additional.iso к BR-SRV. В нём должны быть оригинальные import.sh, users.csv и папка playbook. Содержимое ISO не предоставлено автору скрипта; интерфейс импорта и результаты плейбука надо сверить с реальными файлами.
-- Выполняй команды быстрого запуска под root на указанной машине.
-- Если имя машины отличается от роли, скрипт остановится. Только после проверки машины можно добавить `ALLOW_ROLE_MISMATCH=1`.
-
-## 2. Поэтапный запуск для диагностики
-
-### Запуск напрямую из GitHub
-
-На каждой машине войти под root (`su -`) и выполнить соответствующую команду. При работающем интернете скачивать скрипт вручную не нужно. Перед запуском на учебном стенде проверьте содержимое скрипта и сделайте снимки ВМ.
-
-**HQ-SRV**
+Под root на ISP скопируй строку. В выводе найди ISP WEB, ISP Docker, HQ-CLI WEB и HQ-CLI Docker. WEB ожидает HTTP 401 до ввода пароля, Docker — HTTP 2xx. Журнал на ISP: /root/task3-check.log.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh hq-srv 3
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/check3.sh -o /root/check3.sh && bash /root/check3.sh
 ```
 
-**BR-SRV — импорт**
+## Проверка браузера на HQ-CLI
+
+Открой терминал на HQ-CLI под root и скопируй команду. Она проверит оба сайта с клиента и наличие certmgr. Для диагностики браузера нужны строки с адресами, HTTP, HQ-CLI WEB, HQ-CLI Docker и КриптоПро.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh br-srv import
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/check3.sh -o /root/check3.sh && bash /root/check3.sh
 ```
 
-**ISP**
+### КриптоПро и браузер на HQ-CLI
+
+Если обе проверки OpenSSL успешны, а браузер показывает ERR_SSL_VERSION_OR_CIPHER_MISMATCH, выполни в терминале обычного пользователя HQ-CLI:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh isp 3
+rpm -qa | grep -Ei 'yandex-browser|lsb-cprocsp.*(curl|capilite|kc1)'
+if [ -x /opt/cprocsp/bin/amd64/curl ]; then
+  for host in web docker; do
+    /opt/cprocsp/bin/amd64/curl -sS --max-time 12 -o /dev/null -w "$host HTTP %{http_code}\\n" "https://$host.au-team.irpo/"
+  done
+else
+  echo 'curl КриптоПро отсутствует'
+fi
 ```
-
-**HQ-CLI**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh hq-cli 3
-```
-
-**BR-SRV — Ansible**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh -o /root/demo3.sh && bash /root/demo3.sh br-srv ansible
-```
-
-При поэтапном запуске выполни пункт 9 по разделу ниже. Если всё лежит на готовом стенде и сеть работает, можно использовать `bash demo3.sh br-srv 3` вместо отдельных команд импорта и Ansible после настройки HQ-CLI.
-
-## 3. Адресация
-
-Берётся из DNS стенда; запасные значения совпадают с Заданием 2 в README исходного репозитория:
-
-| Машина | Адрес |
-|---|---|
-| ISP (HQ / BR) | 172.16.1.1 / 172.16.2.1 |
-| HQ-RTR (WAN) | 172.16.1.2 |
-| BR-RTR (WAN) | 172.16.2.2 |
-| HQ-SRV | 192.168.0.2 |
-| BR-SRV | 192.168.4.2 |
-| HQ-CLI | 192.168.1.4 |
-
-DNS: web.au-team.irpo → ISP (172.16.2.1), docker.au-team.irpo → ISP (172.16.1.1). Оба имени должны разрешаться с HQ-CLI. Nginx на ISP обращается к HQ-RTR:8080 и BR-RTR:8080 соответственно. Новые настройки роутеров не требуются, если пробросы второго задания работают.
-
-Переопределение параметров: `T3_HQ_SRV=192.168.0.2 T3_HQ_CLI=192.168.1.5 bash demo3.sh hq-cli 3`. Можно передать `HQ_RTR_WAN`, `BR_RTR_WAN`, `ISP_HQ`, `ISP_BR`, `T3_BR_SRV`, `WEB_UPSTREAM`, `DOCKER_UPSTREAM`, `SSH_PORT`, `SSH_USER`, `CA_SSH_HOST`, `ISO`, `PASS`. Пароль по умолчанию `пароль из задания` как в учебном стенде. Если SSH-пароль отличается от WEB, используйте `SSH_INTERACTIVE=1` (пароль вводится в терминале). Не применяйте эти учебные пароли в реальной инфраструктуре.
-
-## 4. Отдельные шаги и проверка
-
-| Пункт | Команда | Проверка |
-|---|---|---|
-| 1 | BR-SRV: `bash demo3.sh br-srv import` | `samba-tool user list`, `samba-tool user show ИМЯ`; войти под импортированным пользователем на HQ-CLI |
-| 2–3 | ISP: `bash demo3.sh isp proxy` | `nginx -t`; временно HTTP, без передачи пароля до настройки HTTPS |
-| 4 | HQ-SRV: `bash demo3.sh hq-srv ca`; ISP: `bash demo3.sh isp https`; HQ-CLI: `bash demo3.sh hq-cli trust` | Открыть оба HTTPS-адреса в браузере. WEB / пароль из задания. Не должно быть предупреждений |
-| 5 | HQ-SRV: `bash demo3.sh hq-srv atop` | `systemctl status atop-demo3`; `atop -r /var/log/atop/demo3.raw` (для второго замера подождать 7 минут) |
-| 6 | HQ-SRV: `bash demo3.sh hq-srv cups`; HQ-CLI: `bash demo3.sh hq-cli cups` | `lpstat -t`; на HQ-CLI `echo test | lp -d PDF`; проверить, что PDF создан сервером |
-| 7 | BR-SRV: `bash demo3.sh br-srv ansible` | `ls /etc/ansible/PC-INFO`; открыть оба .yml и сверить IP, имя машины |
-| 8 | HQ-SRV: `bash demo3.sh hq-srv fail2ban` | `fail2ban-client status sshd`; `fail2ban-client get sshd maxretry`; `fail2ban-client get sshd bantime` |
-
-Для импорта по умолчанию запускается оригинальный скрипт `bash import.sh /root/demo3-import/users.csv` из каталога с CSV. Если оригинальный скрипт принимает другой синтаксис, проверьте его `less /mnt/add/import.sh`; при отсутствии аргументов укажите `IMPORT_MODE=noarg`. Повторное выполнение с теми же файлами пропускается; `FORCE_IMPORT=1` только если проверили, что повторный импорт безопасен. Лог импорта содержит потенциально чувствительные данные и хранится отдельно с ограниченными правами.
-
-Если в каталоге playbook несколько YAML, выберите оригинальный инвентаризационный плейбук: `PLAYBOOK=/mnt/add/playbook/имя.yml bash demo3.sh br-srv ansible`. Скрипт использует существующий /etc/ansible/hosts, ограничивает запуск HQ-SRV и HQ-CLI. Он проверяет наличие двух файлов, но содержимое нужно сверить вручную. Если в оригинальном плейбуке другой шаблон имён хостов, его нужно адаптировать к инвентарю, не заменяя исходный незаметно.
-
-Поэтапные команды из таблицы настраивают промежуточный HTTPS с RSA. Итоговую конфигурацию ГОСТ применяет общий запуск с ISP. При первой связи SSH принимает новый ключ (сравнить отпечаток с HQ-SRV); изменённый ключ не принимается. Проверить доступ к 2027 до запуска Fail2ban; при необходимости `CA_SSH_HOST=192.168.0.2` или фактический адрес. Для CUPS разрешено печатать из маршрутизируемых подсетей лабораторного стенда (не выставлять этот порт в интернет); локальные персональные настройки печати могут переопределить системный принтер.
 
 ## Повторить только Bacula
 
 На BR-SRV под root выполни команду и введи пароль irpoadmin из задания. При вводе символы скрыты.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/9b104b23906596c04b0818b2e640792416f4ce25/task3/bacula-lab.sh -o /root/bacula-lab.sh && grep -Fq -- '-e ansible_python_interpreter=/usr/bin/python3' /root/bacula-lab.sh && bash /root/bacula-lab.sh
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/bacula-lab.sh -o /root/bacula-lab.sh && grep -Fq -- '-e ansible_python_interpreter=/usr/bin/python3' /root/bacula-lab.sh && bash /root/bacula-lab.sh
 ```
 
-## Пункт 9. Bacula 13
+## Ручные проверки для сдачи
 
-На BR-SRV под root выполни одну строку:
+### 1. Вход доменного пользователя на HQ-CLI
+
+1. На BR-SRV под root выполни `samba-tool user list` и найди логин пользователя из CSV. Если неясно, кому принадлежит логин, выполни `samba-tool user show ИМЯ_ПОЛЬЗОВАТЕЛЯ --attributes=sAMAccountName,givenName,sn`.
+2. В Proxmox открой графическую консоль HQ-CLI. На экране входа выбери «Другой пользователь» и введи `ЛОГИН@au-team.irpo` и пароль этого пользователя из CSV.
+3. После входа открой терминал и выполни `id` и `whoami`. Для отчёта сфотографируй вывод уже после входа.
+
+### 2–4. Оба сайта в браузере на HQ-CLI
+
+1. Открой приватное окно браузера и перейди на [web.au-team.irpo](https://web.au-team.irpo/). Должен появиться запрос логина и пароля. Введи `WEB` и пароль из методички. После входа должно открыться приложение HQ-SRV без предупреждения о сертификате.
+2. Открой [docker.au-team.irpo](https://docker.au-team.irpo/). Должен открыться testapp без запроса Basic-аутентификации и предупреждения о сертификате.
+3. Сохрани скриншоты двух открытых страниц с адресной строкой. Для проверки сертификата нажми на значок слева от адреса и посмотри издателя и срок.
+
+### 6. Печать PDF с HQ-CLI
+
+На HQ-CLI в терминале графического сеанса пользователя выполни:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/9b104b23906596c04b0818b2e640792416f4ce25/task3/bacula-lab.sh -o /root/bacula-lab.sh && grep -Fq -- '-e ansible_python_interpreter=/usr/bin/python3' /root/bacula-lab.sh && bash /root/bacula-lab.sh
+lpstat -d && printf 'Проверка печати из HQ-CLI\n' | lp
 ```
 
-Введи пароль irpoadmin из задания. Нужны работающий инвентарь Ansible для HQ-SRV и HQ-CLI, доступ к пакетам ALT и локальный административный доступ root к MariaDB на HQ-SRV через mysql. Скрипт выделяет каталог demo3_bacula, настраивает Director и агент на HQ-SRV, службу хранения в /backup на HQ-CLI и ежедневный план для /etc. Пул irpo и ACL консоли irpoadmin задают область администрирования. На этапе проверки выполняется полная копия и восстановление /etc/hosts в отдельный каталог. После проверки том копируется в /backup/.protected с атрибутом immutable. Это защита копии от изменения обычным процессом, root на хранилище может снять атрибут. Новые тома попадают в защищённый каталог при повторном запуске сценария. Для отчёта сохрани JobId, путь восстановления и вывод lsattr. Проверка на реальных ВМ требуется.
+По умолчанию должна быть очередь `PDF`. На HQ-SRV выполни `lpstat -W completed -o PDF` и найди номер задания. Открой получившийся PDF на HQ-SRV. Если не знаешь, куда CUPS его сохранил, посмотри параметр `Out` командой `grep -i '^Out' /etc/cups/cups-pdf.conf`. Для отчёта сохрани номер задания и скриншот PDF с текстом.
 
-## 6. Итоговые проверки и отчёт
+#### Если в Desktop нет PDF
 
-На каждой машине:
+Запусти проверку на **HQ-SRV под root**. Если `Out` задан как `${HOME}/Desktop`, это рабочий стол учётной записи, под которой сервер обработал задание. Для сетевого задания от пользователя, которого сервер не смог сопоставить с локальной учётной записью, проверь также `AnonDirName`.
 
 ```bash
-bash demo3.sh isp check
-bash demo3.sh hq-srv check
-bash demo3.sh br-srv check
-bash demo3.sh hq-cli check
+lpstat -o PDF; lpstat -W completed -o PDF | tail -n 10; grep -Ei '^[[:space:]]*(#?[[:space:]]*)?(Out|AnonDirName)[[:space:]]' /etc/cups/cups-pdf.conf; find /home /root /var/spool/cups-pdf /var/lib/cups-pdf -type f -iname '*.pdf' -mmin -60 -printf '%TY-%Tm-%Td %TH:%TM %p\n' 2>/dev/null | sort
 ```
 
-Выполнять только команду своей роли. `[OK]` / `[FAIL]` и итоговый счётчик. Проверки не меняют сервисы, но добавляют журнал и файл отчёта. Проверить вход доменного пользователя, работу браузера, печать PDF, реальные блокировки Fail2ban и резервную копию вручную. Проверку блокировки проводить с отдельной машины, не с единственного административного подключения; после трёх неверных попыток блокировка должна длиться 60 секунд.
+Если задание завершилось, а файла нет и в этих каталогах, посмотри сообщения CUPS на HQ-SRV сразу после отправки теста:
 
-Логи: `/root/demo_<роль>_task3.log`; сведения: `/root/report_<роль>_task3_<шаг>.txt`. Итоговый документ назвать `ФамилияУчастникаЗадание3`. Скрипт не генерирует ложные результаты и не очищает историю.
+```bash
+journalctl -u cups -n 40 --no-pager; tail -n 40 /var/log/cups/error_log /var/log/cups/cups-pdf_log 2>/dev/null
+```
 
-Проверено: синтаксис Bash и вывод справки. На реальных ВМ ALT Linux 11.1 скрипт не запускался; пакетные зависимости, фактический ISO, доступность сети и установка Bacula требуют проверки на стенде.
+### 8. Реальная блокировка SSH на HQ-SRV
+
+1. Оставь открытой консоль **HQ-SRV в Proxmox** и проверь `fail2ban-client status sshd`. Тест выполняй с HQ-CLI, чтобы видеть его адрес отдельно.
+2. На HQ-CLI запусти команду ниже трижды. Каждый раз введи один неправильный пароль и дождись завершения SSH.
+
+```bash
+ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1 -o ConnectTimeout=5 -p 2027 sshuser@192.168.0.2
+```
+
+3. Сразу после третьей попытки на HQ-SRV снова выполни `fail2ban-client status sshd`. Адрес HQ-CLI должен быть в `Banned IP list`. Сохрани скриншот. Через минуту проверь, что адрес исчез.
+
+### 9. Доступ irpoadmin и восстановление Bacula
+
+На HQ-SRV под root открой консоль Bacula с профилем `irpoadmin`:
+
+```bash
+bconsole -c /etc/bacula/demo3/irpoadmin.conf
+```
+
+Внутри введи по очереди:
+
+```text
+.jobs
+list jobs
+quit
+```
+
+В списке заданий должен быть план `HQ-SRV-etc`. Для отчёта сохрани ID успешной копии и ID восстановления. Если вывод установки уже закрыт, на **HQ-SRV под root** выполни:
+
+```bash
+for f in /var/tmp/irpo-restore.*/etc/hosts; do [ -f "$f" ] || continue; printf '%s\n' "$f"; if cmp -s /etc/hosts "$f"; then echo 'Файлы совпадают'; else echo 'Файлы различаются'; fi; done
+```
+
+Команда покажет полный путь и результат сравнения для каждого найденного файла. Если вывод пустой, в этих каталогах нет сохранённого восстановленного файла.
+
+ На HQ-CLI покажи защиту тома командой `lsattr /backup/.protected/irpo-*`. Буква `i` в атрибутах подтверждает защиту файла от изменения.
+
+## Что приложить к отчёту
+
+Сохрани документ как **ФамилияУчастникаЗадание3**. Приложи вход доменного пользователя, оба HTTPS-сайта, параметры atop и fail2ban, результат печати, два YAML-отчёта, пул irpo и консоль irpoadmin, узел HQ-CLI с путём /backup и успешную операцию с содержимым точки восстановления. Фактические результаты появятся после выполнения на стенде.
+
+
+[Справочник по скрипту и параметрам стенда](task3/README.md) · [Материалы задания 1](docs/00-start.md)
