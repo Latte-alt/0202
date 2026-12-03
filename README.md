@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3-pre
 На HQ-CLI под root выполни:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task4/demo4.sh -o /root/demo4.sh && bash /root/demo4.sh
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/6758d1b58d778d4d31cda656583b639e1fc42ca9/task4/demo4.sh -o /root/demo4.sh && echo 'Задание 4: версия 6758d1b' && bash /root/demo4.sh
 ```
 
 Понадобится доступ с HQ-CLI по SSH к HQ-SRV под sshuser с sudo без пароля. По умолчанию скрипт использует hq-srv.au-team.irpo и порт 2027. Для другого адреса или порта задай HQ_SRV и SSH_PORT. При запросе SSH введи пароль sshuser.
