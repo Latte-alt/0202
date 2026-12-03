@@ -118,6 +118,22 @@ ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password -o NumberOfP
 
 3. Сразу после третьей попытки на HQ-SRV снова выполни `fail2ban-client status sshd`. Адрес HQ-CLI должен быть в `Banned IP list`. Сохрани скриншот. Через минуту проверь, что адрес исчез.
 
+### Если не входит irpoadmin
+
+`irpoadmin` — учётная запись консоли Bacula. Открывай её из терминала HQ-SRV под root с отдельным профилем. Пароль хранится в профиле и при входе обычно не запрашивается.
+
+```bash
+systemctl is-active bacula-dir && printf '.jobs\nquit\n' | bconsole -c /etc/bacula/demo3/irpoadmin.conf
+```
+
+Ожидается `active` и список с `HQ-SRV-etc`. Если директор остановлен, посмотри последние строки журнала на HQ-SRV:
+
+```bash
+journalctl -u bacula-dir -n 25 --no-pager
+```
+
+Если директор активен, а профиль отсутствует или Bacula сообщает об ошибке аутентификации, повтори [настройку только Bacula](#повторить-только-bacula) на BR-SRV. Введи нужный пароль `irpoadmin` из задания. Скрипт заново запишет пароль в конфигурацию директора и профиль консоли, затем проверит резервное копирование и восстановление. После этого снова запусти проверку на HQ-SRV.
+
 ### 9. Доступ irpoadmin и восстановление Bacula
 
 На HQ-SRV под root открой консоль Bacula с профилем `irpoadmin`:
