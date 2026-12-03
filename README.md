@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3-pre
 На HQ-CLI под root выполни:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/6758d1b58d778d4d31cda656583b639e1fc42ca9/task4/demo4.sh -o /root/demo4.sh && echo 'Задание 4: версия 6758d1b' && bash /root/demo4.sh
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/9531416d75fc16e07a07329dd1aad1cccbede4ef/task4/demo4.sh -o /root/demo4.sh && echo 'Задание 4: версия 9531416' && bash /root/demo4.sh
 ```
 
 Понадобится доступ с HQ-CLI по SSH к HQ-SRV под sshuser с sudo без пароля. По умолчанию скрипт использует hq-srv.au-team.irpo и порт 2027. Для другого адреса или порта задай HQ_SRV и SSH_PORT. При запросе SSH введи пароль sshuser.
@@ -33,6 +33,16 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/6758d1b58d778d4d31cd
 На HQ-SRV выполняются пункты 1–4: группа audit_team и пользователь auditor1, наследование группы и ACL в /opt/audit_data, проверка /var каждые пять минут и лимиты дескрипторов 1024/2048. Новый пароль для auditor1 при необходимости задай командой `passwd auditor1` на HQ-SRV.
 
 Для пунктов 5–6 HQ-CLI отправляет журнал на HQ-SRV по HTTP на порт 19532. Сервер сохраняет его в /var/log/remote_journals/. В конце скрипт отправляет уникальное сообщение и проверяет его появление на сервере.
+
+### Исправить только проверку диска
+
+Если скрипт ранее выдал `printf: invalid format character`, на **HQ-SRV под root** выполни:
+
+```bash
+sed -i 's/ALERT: \/var is over 80%\\n/ALERT: \/var is over 80%%\\n/' /usr/local/bin/check_disk.sh && systemctl start check_disk.service
+```
+
+Потом повтори проверку на HQ-CLI по команде ниже.
 
 ### Проверка задания 4
 
