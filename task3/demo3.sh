@@ -46,7 +46,7 @@ mount_iso() {
   for d in /dev/sr0 /dev/sr1 /dev/sr2; do
     [[ -b $d ]] || continue
     mount -o ro "$d" "$ISO" 2>/dev/null || continue
-    if [[ -f $ISO/import.sh || -d $ISO/playbook ]] || [[ -n $(firstfile "$ISO" 'CyberBackup*.x86_64') ]]; then return; fi
+    if [[ -f $ISO/import.sh || -d $ISO/playbook ]]; then return; fi
     umount "$ISO"
   done
   die 'Additional.iso not found. Attach ISO or set ISO=/path.'
@@ -401,28 +401,6 @@ JAIL
   done
   die "sshd jail unavailable: journalctl -u fail2ban -n 30"
 }
-# 9. Vendor installer and final configuration. No fake backup or success marker.
-backup_installer() {
-  local p=${BACKUP_INSTALLER:-}
-  if [[ -z $p ]]; then mount_iso; p=$(firstfile "$ISO" 'CyberBackup*.x86_64'); fi
-  [[ -n $p && -f $p ]] || die 'Set BACKUP_INSTALLER=/path/to/CyberBackup_18_64-bit.x86_64'
-  if [[ $(readlink -f "$p") != /root/CyberBackup_18_64-bit.x86_64 ]]; then install -m 700 "$p" /root/CyberBackup_18_64-bit.x86_64 || return 1; fi
-  chmod 700 /root/CyberBackup_18_64-bit.x86_64 || return 1
-  printf '%s\n' /root/CyberBackup_18_64-bit.x86_64
-}
-hq_srv_backup() {
-  local installer; installer=$(backup_installer)
-  "$installer" -a -i AcronisCentralizedManagementServer,BackupAndRecoveryAgent --language=ru
-  log "Open https://$HQ_SRV:9877; activate license, create irpo and irpoadmin with administrator role."
-  warn 'Complete backup plan in web UI; see README.'
-}
-hq_cli_backup() {
-  install -d -m 750 /backup
-  local installer; installer=$(backup_installer)
-  log "Select Agent for Linux + Storage Node; management server $HQ_SRV; register as authorized admin."
-  "$installer" </dev/tty >/dev/tty 2>&1
-  warn 'Add /backup as managed storage in web UI and run the /etc backup plan.'
-}
 # Reports/checks never change service configuration. Manual checks are not counted as OK.
 http_code() { local want=$1; shift; [[ $(curl --max-time 12 -sS -o /dev/null -w '%{http_code}' "$@") == "$want" ]]; }
 http_good() { local code; code=$(curl -L --proto-redir =https --max-time 12 -sS -o /dev/null -w '%{http_code}' "$@"); [[ $code == 2* ]]; }
@@ -456,7 +434,7 @@ hq_srv_check() {
   chk 'sshd jail active' fail2ban-client status sshd
   chk 'sshd maxretry = 3' bash -c '[[ $(fail2ban-client get sshd maxretry) == 3 ]]'
   chk 'sshd bantime = 60' bash -c '[[ $(fail2ban-client get sshd bantime) == 60 ]]'
-  warn 'Manual: print a PDF, test a ban from a separate lab client, verify backup in CyberBackup UI.'
+  warn 'Manual: print a PDF, test a ban from a separate lab client.'
   summary
 }
 hq_cli_check() {
@@ -1020,13 +998,13 @@ REMOTE
 usage() {
   cat <<'HELP'
 Usage: bash demo3.sh ROLE STEP
-  hq-srv 3 | ca | atop | cups | fail2ban | backup | check
+  hq-srv 3 | ca | atop | cups | fail2ban | check
   br-srv 3 | import | ansible | check
   isp    all (coordinate tasks 1-9) | 3 | proxy | https | check
-  hq-cli 3 | trust | gost | gost_user | cups | backup | check
+  hq-cli 3 | trust | gost | gost_user | cups | check
 Recommended order: hq-srv 3; br-srv import; isp proxy; isp https;
-                   hq-cli 3; br-srv ansible; then backup on both hosts.
-Full 3 excludes CyberBackup installer and manual acceptance tests.
+                   hq-cli 3; br-srv ansible; then br-srv bacula.
+For the complete setup run isp all.
 See README.md for prerequisites, variables and verification.
 HELP
 }
@@ -1058,15 +1036,13 @@ main() {
     esac
   else run_step "$STEP"; fi
   log "Finished $ROLE $STEP. See $logfile."
-  if [[ $STEP != backup ]]; then
-    local report="/root/report_${ROLE}_task3_${STEP}.txt"
-    { date -Is; hostname; ip -brief a; case "$ROLE" in
-      isp) systemctl is-active nginx || :; nginx -t 2>&1 || :;;
-      hq-srv) systemctl is-active atop-demo3 cups fail2ban || :; lpstat -v || :; fail2ban-client status sshd || :;;
-      br-srv) samba-tool user list || :; find /etc/ansible/PC-INFO -maxdepth 1 -type f -name '*.yml' 2>/dev/null || :;;
-      hq-cli) lpstat -d || :;;
-    esac; } > "$report" 2>&1
-    chmod 600 "$report"; log "Report: $report"
-  fi
+  local report="/root/report_${ROLE}_task3_${STEP}.txt"
+  { date -Is; hostname; ip -brief a; case "$ROLE" in
+    isp) systemctl is-active nginx || :; nginx -t 2>&1 || :;;
+    hq-srv) systemctl is-active atop-demo3 cups fail2ban || :; lpstat -v || :; fail2ban-client status sshd || :;;
+    br-srv) samba-tool user list || :; find /etc/ansible/PC-INFO -maxdepth 1 -type f -name '*.yml' 2>/dev/null || :;;
+    hq-cli) lpstat -d || :;;
+  esac; } > "$report" 2>&1
+  chmod 600 "$report"; log "Report: $report"
 }
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

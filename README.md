@@ -10,6 +10,16 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3.sh 
 
 [Подготовка КриптоПро, проверка сайтов, Bacula и команды для сдачи](task3/README.md)
 
+### Запасной запуск задания 3
+
+Если новая версия дала сбой, на ISP под root запусти прежний скрипт:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3-previous.sh -o /root/demo3-previous.sh && bash /root/demo3-previous.sh isp all
+```
+
+Команда повторяет настройку прежней версией. Для восстановления состояния ВМ понадобится снимок Proxmox.
+
 ## Задание 4 — отдельный запуск на HQ-CLI
 
 На HQ-CLI под root выполни:
