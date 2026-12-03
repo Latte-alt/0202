@@ -37,7 +37,7 @@ set -eu -o pipefail
 used=$(df -P /var | awk 'NR==2 {gsub(/%/,"",$5); print $5}')
 [[ $used =~ ^[0-9]+$ ]]
 if (( used > 80 )); then
-  printf '%s ALERT: /var is over 80%\n' "$(date -Is)" >> /var/log/disk_alert.log
+  printf '%s ALERT: /var is over 80%%\n' "$(date -Is)" >> /var/log/disk_alert.log
 fi
 EOF
   chmod 755 /usr/local/bin/check_disk.sh
