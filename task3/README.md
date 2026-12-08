@@ -38,7 +38,13 @@ ISP подключается к BR-SRV через проброс порта 2027
 if test -x /opt/cprocsp/bin/amd64/certmgr; then echo 'certmgr установлен'; else tar -tf /root/demo3-csp.tgz >/dev/null && echo 'Архив читается'; fi
 ```
 
-Если установка снова остановится, на ISP под root выведи сообщения из последнего этапа ГОСТ. Пришли строки с именем хоста и сообщением ошибки.
+Если вывод содержит `Error: the following packages are missing:`, открой **HQ-CLI под root** и скопируй команду ниже. Она покажет названия пакетов после последнего такого сообщения.
+
+```bash
+awk 'tolower($0) ~ /the following packages are missing/ {left=16; out=""} left>0 {out=out $0 ORS; left--} END {printf "%s",out}' /root/demo_hq-cli_task3.log
+```
+
+Если установка снова остановится по другой причине, на ISP под root выведи сообщения из последнего этапа ГОСТ. Пришли строки с именем хоста и сообщением ошибки.
 
 ```bash
 awk '/=== br-srv gost ===/{out=""} /FAILED!|UNREACHABLE!|tar: |error [0-9]+ at|[Ee]rror:|\[FAIL\]/{if ($0 !~ /command: \(/) out=out substr($0,1,250) "\n"} END{printf "%s",out}' /root/demo_isp_task3.log | tail -n 20
