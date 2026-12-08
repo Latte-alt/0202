@@ -373,7 +373,7 @@ hq_srv_dnsad() {   # пересылка запросов домена Samba (SRV
     || warn "SRV всё ещё не резолвится (если bind с dnssec-validation — поставь 'dnssec-validation no;' в options.conf)"
 }
 
-br_srv_2() { br_srv_ntp; br_srv_samba; br_srv_docker; br_srv_ansible || return 1
+br_srv_2() { br_srv_ntp; br_srv_samba || return 1; br_srv_docker; br_srv_ansible || return 1
   report "samba-tool user list" "samba-tool group listmembers hq" "samba-tool domain passwordsettings show" \
          "chronyc sources" "docker ps" "docker images" "cat /etc/ansible/hosts" "cat /etc/ansible/ansible.cfg" \
          "cd /etc/ansible && ansible all -m ping"; }
@@ -382,7 +382,8 @@ br_srv_ntp() { chrony_client "$ISP_BR"; }
 
 br_srv_samba() {
   command -v samba-tool >/dev/null || die "samba-tool не найден — DC на BR-SRV не установлен?"
-  samba-tool domain passwordsettings set --min-pwd-length=8 --account-lockout-threshold=5
+  samba-tool domain passwordsettings set --min-pwd-length=8 --account-lockout-threshold=5 || return 1
+  samba-tool user setexpiry Administrator --noexpiry || return 1
   samba-tool group show hq >/dev/null 2>&1 || samba-tool group add hq
   local i members; members=$(samba-tool group listmembers hq 2>/dev/null)
   for i in 1 2 3 4 5; do
