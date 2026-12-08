@@ -416,12 +416,6 @@ br_srv_docker() {
 
 inv_cli() { awk '/^hq-cli /{for(i=1;i<=NF;i++) if($i ~ /^ansible_host=/){sub(/^ansible_host=/,"",$i); print $i; exit}}' /etc/ansible/hosts 2>/dev/null; }
 br_srv_ansible() {
-  if ! timeout 5 bash -c 'exec 3<>"/dev/tcp/$1/22"' _ "$HQ_CLI_IP"; then
-    warn "С BR-SRV нет TCP-соединения с HQ-CLI $HQ_CLI_IP:22"
-    ip route get "$HQ_CLI_IP" >&2 || :
-    warn "На HQ-CLI проверь ip -4 -br addr, ss -lntp и ip route get $BR_SRV_IP"
-    return 1
-  fi
   pkg ansible sshpass || return 1
   pkg_any python3-module-ansible-pylibssh python3-module-paramiko >/dev/null 2>&1 || return 1
   log "Ansible: HQ-CLI $HQ_CLI_IP:22. Для другого адреса задай T2_HQ_CLI."
@@ -508,7 +502,7 @@ hq_cli_join() (
   if ! kinit_output=$(printf '%s\n' "$password" | LC_ALL=C kinit -c "FILE:$join_tmp/krb5cc" "Administrator@$REALM" 2>&1); then
     printf '%s\n' "$kinit_output" >&2
     if grep -Fqi 'password expired' <<<"$kinit_output"; then
-      warn "Пароль Administrator истёк. На HQ-CLI выполни kinit -c MEMORY:task2-password Administrator@$REALM и задай новый пароль, затем повтори hq-cli domain."
+      warn "Пароль Administrator истёк. Чтобы сохранить пароль из задания, на BR-SRV под root выполни: samba-tool user setexpiry Administrator --noexpiry. Затем повтори hq-cli domain с тем же паролем."
     else
       warn "Kerberos не выдал билет. Причина в сообщении kinit выше."
     fi
