@@ -14,19 +14,19 @@ bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task2/de
 
 ### Восстановить HQ-CLI и Ansible на BR-SRV
 
-На HQ-CLI под root восстанови доменное подключение. Если пароль администратора домена отличается от учебного, задай `ADMIN_PASS` при запуске.
+**1. На HQ-CLI под root** восстанови присоединение к домену. Когда скрипт попросит пароль, введи пароль **Administrator домена AU-TEAM.IRPO**. При вводе символы скрыты. При успехе скрипт покажет UID и группы `hquser1`. При ошибке смотри строку `kinit:` или сообщение `system-auth` сразу после проверки Kerberos.
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/b68095f04dbd2cac3cde564c1d10f82b79c9167e/task2/demo2.sh) hq-cli domain
+bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/7835cd6d67d8f8a1e1da8479340535786bca2d9d/task2/demo2.sh) hq-cli domain
 ```
 
-Затем проверь настоящий адрес HQ-CLI командой `ip -4 -br addr`. На BR-SRV под root обнови инвентарь Ansible и запусти проверку. На фото SSH отвечал на `192.168.1.4`. Если фактический адрес HQ-CLI другой, замени его в команде.
+**2. На BR-SRV под root** скопируй команду целиком. Она передаёт IP HQ-CLI явно, так как на этом стенде клиент имеет адрес `192.168.1.4`, а DNS возвращал `192.168.1.2`. Если адрес клиента изменится, посмотри его командой `ip -4 -br addr` на HQ-CLI и подставь новое значение. При успехе ожидается `pong` от четырёх устройств.
 
 ```bash
-T2_HQ_CLI=192.168.1.4 bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/b68095f04dbd2cac3cde564c1d10f82b79c9167e/task2/demo2.sh) br-srv ansible
+T2_HQ_CLI=192.168.1.4 bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/7835cd6d67d8f8a1e1da8479340535786bca2d9d/task2/demo2.sh) br-srv ansible
 ```
 
-Ожидается, что HQ-CLI покажет `id` для `hquser1`, а Ansible получит `pong` от четырёх устройств.
+Для полной настройки BR-SRV тот же параметр ставится перед командой с `br-srv 2`.
 
 ## Задание 3 — запуск на ISP
 
