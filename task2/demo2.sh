@@ -416,10 +416,48 @@ br_srv_docker() {
 }
 
 inv_cli() { awk '/^hq-cli /{for(i=1;i<=NF;i++) if($i ~ /^ansible_host=/){sub(/^ansible_host=/,"",$i); print $i; exit}}' /etc/ansible/hosts 2>/dev/null; }
+hq_cli_banner_matches() {
+  local line
+  line=$(LC_ALL=C ssh-keyscan -T 2 -t ed25519 "$1" 2>&1 >/dev/null) || :
+  awk -v marker="task2-hq-cli.$DOMAIN" '$1=="#" && $3 ~ /^SSH-2[.]0-/ && $NF==marker {ok=1} END{exit !ok}' <<<"$line"
+}
+
+br_resolve_hq_cli() {
+  local candidate cached a b c d first
+  if [ -n "${T2_HQ_CLI:-}" ]; then printf '%s\n' "$T2_HQ_CLI"; return; fi
+  cached=$(inv_cli)
+  for candidate in "$HQ_CLI_IP" "$cached"; do
+    if [ -n "$candidate" ] && hq_cli_banner_matches "$candidate"; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+  done
+
+  # Search only the HQ client subnet from the lab plan.
+  local net="${HQ_CLI_NET%/*}"
+  if [[ ${HQ_CLI_NET#*/} != 28 || ! $net =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+    warn "Для другой подсети задай T2_HQ_CLI" >&2
+    return 1
+  fi
+  IFS=. read -r a b c d <<<"$net"
+  first=$((10#$d / 16 * 16))
+  for ((d=first+2; d<=first+14; d++)); do
+    candidate="$a.$b.$c.$d"
+    if [[ $candidate != "$HQ_CLI_IP" && $candidate != "$cached" ]] &&
+       hq_cli_banner_matches "$candidate"; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+  done
+  warn "HQ-CLI не найден. Запусти hq-cli ssh на HQ-CLI, затем повтори запуск на BR-SRV." >&2
+  return 1
+}
+
 br_srv_ansible() {
   pkg ansible sshpass || return 1
   pkg_any python3-module-ansible-pylibssh python3-module-paramiko >/dev/null 2>&1 || return 1
-  log "Ansible: HQ-CLI $HQ_CLI_IP:22. Для другого адреса задай T2_HQ_CLI."
+  HQ_CLI_IP=$(br_resolve_hq_cli) || return 1
+  log "Ansible: HQ-CLI $HQ_CLI_IP:22"
   mkdir -p /etc/ansible
   cat > /etc/ansible/hosts <<EOF
 [hq]
@@ -460,16 +498,32 @@ EOF
   )
 }
 
-hq_cli_2() { hq_cli_ntp; hq_cli_ssh; hq_cli_domain || return 1; hq_cli_sudo; hq_cli_nfs; hq_cli_yandex
+hq_cli_2() { hq_cli_ntp; hq_cli_ssh || return 1; hq_cli_domain || return 1; hq_cli_sudo; hq_cli_nfs; hq_cli_yandex
   report "realm list 2>/dev/null; cat /etc/krb5.conf | head -20" "id hquser1" "cat /etc/sudoers.d/hq" \
          "grep nfs /etc/fstab" "df -h /mnt/nfs" "chronyc sources" "rpm -qa | grep -i yandex"; }
 
 hq_cli_ntp() { chrony_client "$ISP_HQ"; }
 
 hq_cli_ssh() {   # чтобы ansible с BR-SRV мог зайти на HQ-CLI
-  pkg_any openssh-server
+  pkg_any openssh-server || return 1
   ensure_sshuser; sudo_enable
   echo 'sshuser ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/sshuser; chmod 400 /etc/sudoers.d/sshuser
+  local conf=/etc/openssh/sshd_config temp marker="VersionAddendum task2-hq-cli.$DOMAIN"
+  [ -f "$conf" ] || conf=/etc/ssh/sshd_config
+  if [ "$(head -n 1 "$conf")" != "$marker" ]; then
+    temp=$(mktemp "$conf.XXXXXX") || return 1
+    if ! { printf '%s\n' "$marker"; sed '/^VersionAddendum task2-hq-cli[.]/d' "$conf"; } > "$temp" ||
+       ! sshd -t -f "$temp"; then
+      rm -f "$temp"
+      return 1
+    fi
+    if ! install -m "$(stat -c %a "$conf")" "$temp" "$conf"; then
+      rm -f "$temp"
+      return 1
+    fi
+    rm -f "$temp"
+    systemctl restart sshd || return 1
+  fi
   systemctl enable --now sshd
 }
 
@@ -701,8 +755,7 @@ br_srv_checkall() {
   local o=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)
   echo; echo -e "\e[1;35m######## HQ-SRV ($HQ_SRV_IP) ########\e[0m"
   sshpass -p "$PASS" ssh "${o[@]}" -p 2027 "sshuser@$HQ_SRV_IP" "sudo bash -s -- hq-srv check" < $f || warn "не зашёл на HQ-SRV по SSH"
-  cli=$(inv_cli)                                   # адрес, по которому ansible уже отвечает pong
-  cli=${T2_HQ_CLI:-${cli:-$HQ_CLI_IP}}
+  cli=$(br_resolve_hq_cli) || return 1
   echo; echo -e "\e[1;35m######## HQ-CLI ($cli) ########\e[0m"
   sshpass -p "$PASS" ssh "${o[@]}" -p 22 "sshuser@$cli" "sudo bash -s -- hq-cli check" < $f || warn "не зашёл на HQ-CLI по SSH"
   echo; echo "Осталось проверить на ISP:  bash <(curl -fsSL \"$RAW/demo2.sh\") isp check"
