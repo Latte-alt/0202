@@ -47,149 +47,7 @@ awk 'tolower($0) ~ /the following packages are missing/ {left=16; out=""} left>0
 Если не хватает `lsb-cprocsp-rdr`, `lsb-cprocsp-kc1`, `lsb-cprocsp-capilite` или `cprocsp-curl`, проверь состав архива на HQ-CLI:
 
 ```bash
-tar -tf /root/demo3-csp.tgz | grep -E '(lsb-cprocsp-(rdr|kc1|capilite)|cprocsp-curl).*\.rpm, на ISP под root выведи сообщения из последнего этапа ГОСТ. Пришли строки с именем хоста и сообщением ошибки.
-
-```bash
-awk '/=== br-srv gost ===/{out=""} /FAILED!|UNREACHABLE!|tar: |error [0-9]+ at|[Ee]rror:|\[FAIL\]/{if ($0 !~ /command: \(/) out=out substr($0,1,250) "\n"} END{printf "%s",out}' /root/demo_isp_task3.log | tail -n 20
-```
-
-## Проверить сайты и задание с ISP
-
-Под root на ISP скопируй строку. В выводе найди ISP WEB, ISP Docker, HQ-CLI WEB и HQ-CLI Docker. WEB ожидает HTTP 401 до ввода пароля, Docker — HTTP 2xx. Журнал на ISP: /root/task3-check.log.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/check3.sh -o /root/check3.sh && bash /root/check3.sh
-```
-
-## Проверка браузера на HQ-CLI
-
-Открой терминал на HQ-CLI под root и скопируй команду. Она проверит оба сайта с клиента и наличие certmgr. Для диагностики браузера нужны строки с адресами, HTTP, HQ-CLI WEB, HQ-CLI Docker и КриптоПро.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/check3.sh -o /root/check3.sh && bash /root/check3.sh
-```
-
-### КриптоПро и браузер на HQ-CLI
-
-Если обе проверки OpenSSL успешны, а браузер показывает ERR_SSL_VERSION_OR_CIPHER_MISMATCH, выполни в терминале обычного пользователя HQ-CLI:
-
-```bash
-rpm -qa | grep -Ei 'yandex-browser|lsb-cprocsp.*(curl|capilite|kc1)'
-if [ -x /opt/cprocsp/bin/amd64/curl ]; then
-  for host in web docker; do
-    /opt/cprocsp/bin/amd64/curl -sS --max-time 12 -o /dev/null -w "$host HTTP %{http_code}\\n" "https://$host.au-team.irpo/"
-  done
-else
-  echo 'curl КриптоПро отсутствует'
-fi
-```
-
-## Повторить только Bacula
-
-На BR-SRV под root выполни команду и введи пароль irpoadmin из задания. При вводе символы скрыты.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/bacula-lab.sh -o /root/bacula-lab.sh && grep -Fq -- '-e ansible_python_interpreter=/usr/bin/python3' /root/bacula-lab.sh && bash /root/bacula-lab.sh
-```
-
-## Ручные проверки для сдачи
-
-### 1. Вход доменного пользователя на HQ-CLI
-
-1. На BR-SRV под root выполни `samba-tool user list` и найди логин пользователя из CSV. Если неясно, кому принадлежит логин, выполни `samba-tool user show ИМЯ_ПОЛЬЗОВАТЕЛЯ --attributes=sAMAccountName,givenName,sn`.
-2. В Proxmox открой графическую консоль HQ-CLI. На экране входа выбери «Другой пользователь» и введи `ЛОГИН@au-team.irpo` и пароль этого пользователя из CSV.
-3. После входа открой терминал и выполни `id` и `whoami`. Для отчёта сфотографируй вывод уже после входа.
-
-### 2–4. Оба сайта в браузере на HQ-CLI
-
-1. Открой приватное окно браузера и перейди на [web.au-team.irpo](https://web.au-team.irpo/). Должен появиться запрос логина и пароля. Введи `WEB` и пароль из методички. После входа должно открыться приложение HQ-SRV без предупреждения о сертификате.
-2. Открой [docker.au-team.irpo](https://docker.au-team.irpo/). Должен открыться testapp без запроса Basic-аутентификации и предупреждения о сертификате.
-3. Сохрани скриншоты двух открытых страниц с адресной строкой. Для проверки сертификата нажми на значок слева от адреса и посмотри издателя и срок.
-
-### 6. Печать PDF с HQ-CLI
-
-На HQ-CLI в терминале графического сеанса пользователя выполни:
-
-```bash
-lpstat -d && printf 'Проверка печати из HQ-CLI\n' | lp
-```
-
-По умолчанию должна быть очередь `PDF`. На HQ-SRV выполни `lpstat -W completed -o PDF` и найди номер задания. Открой получившийся PDF на HQ-SRV. Если не знаешь, куда CUPS его сохранил, посмотри параметр `Out` командой `grep -i '^Out' /etc/cups/cups-pdf.conf`. Для отчёта сохрани номер задания и скриншот PDF с текстом.
-
-#### Если в Desktop нет PDF
-
-Запусти проверку на **HQ-SRV под root**. Если `Out` задан как `${HOME}/Desktop`, это рабочий стол учётной записи, под которой сервер обработал задание. Для сетевого задания от пользователя, которого сервер не смог сопоставить с локальной учётной записью, проверь также `AnonDirName`.
-
-```bash
-lpstat -o PDF; lpstat -W completed -o PDF | tail -n 10; grep -Ei '^[[:space:]]*(#?[[:space:]]*)?(Out|AnonDirName)[[:space:]]' /etc/cups/cups-pdf.conf; find /home /root /var/spool/cups-pdf /var/lib/cups-pdf -type f -iname '*.pdf' -mmin -60 -printf '%TY-%Tm-%Td %TH:%TM %p\n' 2>/dev/null | sort
-```
-
-Если задание завершилось, а файла нет и в этих каталогах, посмотри сообщения CUPS на HQ-SRV сразу после отправки теста:
-
-```bash
-journalctl -u cups -n 40 --no-pager; tail -n 40 /var/log/cups/error_log /var/log/cups/cups-pdf_log 2>/dev/null
-```
-
-### 8. Реальная блокировка SSH на HQ-SRV
-
-1. Оставь открытой консоль **HQ-SRV в Proxmox** и проверь `fail2ban-client status sshd`. Тест выполняй с HQ-CLI, чтобы видеть его адрес отдельно.
-2. На HQ-CLI запусти команду ниже трижды. Каждый раз введи один неправильный пароль и дождись завершения SSH.
-
-```bash
-ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1 -o ConnectTimeout=5 -p 2027 sshuser@192.168.0.2
-```
-
-3. Сразу после третьей попытки на HQ-SRV снова выполни `fail2ban-client status sshd`. Адрес HQ-CLI должен быть в `Banned IP list`. Сохрани скриншот. Через минуту проверь, что адрес исчез.
-
-### Если не входит irpoadmin
-
-`irpoadmin` — учётная запись консоли Bacula. Открывай её из терминала HQ-SRV под root с отдельным профилем. Пароль хранится в профиле и при входе обычно не запрашивается.
-
-```bash
-systemctl is-active bacula-dir && printf '.jobs\nquit\n' | bconsole -c /etc/bacula/demo3/irpoadmin.conf
-```
-
-Ожидается `active` и список с `HQ-SRV-etc`. Если директор остановлен, посмотри последние строки журнала на HQ-SRV:
-
-```bash
-journalctl -u bacula-dir -n 25 --no-pager
-```
-
-Если директор активен, а профиль отсутствует или Bacula сообщает об ошибке аутентификации, повтори [настройку только Bacula](#повторить-только-bacula) на BR-SRV. Введи нужный пароль `irpoadmin` из задания. Скрипт заново запишет пароль в конфигурацию директора и профиль консоли, затем проверит резервное копирование и восстановление. После этого снова запусти проверку на HQ-SRV.
-
-### 9. Доступ irpoadmin и восстановление Bacula
-
-На HQ-SRV под root открой консоль Bacula с профилем `irpoadmin`:
-
-```bash
-bconsole -c /etc/bacula/demo3/irpoadmin.conf
-```
-
-Внутри введи по очереди:
-
-```text
-.jobs
-list jobs
-quit
-```
-
-В списке заданий должен быть план `HQ-SRV-etc`. Для отчёта сохрани ID успешной копии и ID восстановления. Если вывод установки уже закрыт, на **HQ-SRV под root** выполни:
-
-```bash
-for f in /var/tmp/irpo-restore.*/etc/hosts; do [ -f "$f" ] || continue; printf '%s\n' "$f"; if cmp -s /etc/hosts "$f"; then echo 'Файлы совпадают'; else echo 'Файлы различаются'; fi; done
-```
-
-Команда покажет полный путь и результат сравнения для каждого найденного файла. Если вывод пустой, в этих каталогах нет сохранённого восстановленного файла.
-
- На HQ-CLI покажи защиту тома командой `lsattr /backup/.protected/irpo-*`. Буква `i` в атрибутах подтверждает защиту файла от изменения.
-
-## Что приложить к отчёту
-
-Сохрани документ как **ФамилияУчастникаЗадание3**. Приложи вход доменного пользователя, оба HTTPS-сайта, параметры atop и fail2ban, результат печати, два YAML-отчёта, пул irpo и консоль irpoadmin, узел HQ-CLI с путём /backup и успешную операцию с содержимым точки восстановления. Фактические результаты появятся после выполнения на стенде.
-
-
-[Справочник по скрипту и параметрам стенда](task3/README.md) · [Материалы задания 1](docs/00-start.md)
-
+tar -tf /root/demo3-csp.tgz | grep -E '(lsb-cprocsp-(rdr|kc1|capilite)|cprocsp-curl).*\.rpm$'
 ```
 
 Если нужных RPM нет, скачай **полный дистрибутив КриптоПро CSP для Linux x64 (RPM)** или возьми тот же архив, который успешно установился на другом стенде. Сохрани его на HQ-CLI под именем `/root/demo3-csp.tgz` и повтори запуск с ISP. Если все RPM на месте, проверь, лежат ли они рядом с выбранным `install.sh` внутри архива.
@@ -230,6 +88,16 @@ else
   echo 'curl КриптоПро отсутствует'
 fi
 ```
+
+## Ошибка Bacula на BR-SRV
+
+Если на ISP виден только завершающий `[FAIL] isp_all … br-srv bacula`, на **BR-SRV под root** выведи конец журнала последней попытки до первого сообщения `[FAIL]`. Команда читает журнал и не запускает настройку.
+
+```bash
+awk '/=== br-srv bacula ===/{n=0; stage=1; stopped=0} stage && !stopped {if ($0 ~ /\[FAIL\].*command: \(/) {stopped=1; next} buf[n++%22]=substr($0,1,240); if ($0 ~ /\[FAIL\]/) stopped=1} END{if (!stage) print "В журнале нет запуска Bacula"; for(i=(n>22?n-22:0);i<n;i++) print buf[i%22]}' /root/demo_br-srv_task3.log
+```
+
+Пришли строки с первой ошибкой. Если в выводе есть пароли, закрой их перед отправкой.
 
 ## Повторить только Bacula
 
