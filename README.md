@@ -1,5 +1,17 @@
 # Практика на ALT Linux
 
+## Задание 2
+
+Автонастройка ALT Linux (ISP, HQ-SRV, BR-SRV, HQ-CLI) под root:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task2/demo2.sh) <роль> 2
+```
+
+Конфиги EcoRouter (`HQ-RTR`, `BR-RTR`) лежат в `task2/ecorouter/`. Проверка стенда после настройки: `br-srv checkall` (на BR-SRV) и `isp check` (на ISP).
+
+[Порядок выполнения, адресация и проверка задания 2](task2/README.md)
+
 ## Задание 3 — запуск на ISP
 
 Подключи Additional.iso к BR-SRV. Нужен готовый стенд задания 2. На ISP под root выполни:
