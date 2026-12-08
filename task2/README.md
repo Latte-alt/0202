@@ -32,9 +32,21 @@ bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task2/de
 | HQ-RTR | isp 172.16.1.2, hq.100 192.168.0.1/27, hq.200 192.168.1.1/28, hq.999 192.168.2.1/29, tunnel 172.16.0.1/30 |
 | BR-RTR | isp 172.16.2.2, br 192.168.3.1/30, tunnel 172.16.0.2/30 |
 | HQ-SRV | 192.168.0.2 |
-| HQ-CLI | 192.168.1.4 (DHCP, сеть 192.168.1.0/28) |
+| HQ-CLI | DHCP, сеть 192.168.1.0/28 |
 | BR-FW | 192.168.3.2/30, 192.168.4.1/28 |
 | BR-SRV | 192.168.4.2/28, Samba DC `au-team.irpo` / `AU-TEAM` |
+
+BR-SRV находит HQ-CLI по метке его службы SSH. Если адрес из DNS или старого инвентаря не подходит, скрипт ищет метку в клиентской подсети /28. При настройке с нуля метку добавляет обычный запуск `hq-cli 2`. На уже настроенном стенде достаточно один раз обновить SSH на HQ-CLI под root:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task2/demo2.sh) hq-cli ssh
+```
+
+Затем на BR-SRV под root обнови инвентарь:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task2/demo2.sh) br-srv ansible
+```
 
 Если нужно задать адрес вручную: `T2_HQ_SRV=... T2_BR_SRV=... T2_HQ_CLI=... T2_HQ_CLI_NET=...`.
 
