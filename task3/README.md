@@ -30,6 +30,20 @@ ISP подключается к BR-SRV через проброс порта 2027
 
 Общий запуск проверяет исходный HTTPS, выпускает ГОСТ-сертификаты и проверяет подключения к обоим сайтам по ГОСТ перед настройкой Bacula. Когда на ISP появится запрос, введи пароль irpoadmin из задания. Скрипт проверит копию восстановлением /etc/hosts. Вход доменного пользователя и печать страницы проверь с HQ-CLI.
 
+### Если установка остановилась на ГОСТ
+
+На HQ-CLI под root проверь установщик КриптоПро. Для скрипта нужен исходный архив для Linux x64 (RPM), сохранённый как `/root/demo3-csp.tgz`. Если уже установлен КриптоПро и есть `certmgr`, архив не нужен. Одиночный RPM нельзя переименовать в TGZ.
+
+```bash
+if test -x /opt/cprocsp/bin/amd64/certmgr; then echo 'certmgr установлен'; else tar -tf /root/demo3-csp.tgz >/dev/null && echo 'Архив читается'; fi
+```
+
+Если установка снова остановится, на ISP под root выведи сообщения из последнего этапа ГОСТ. Пришли строки с именем хоста и сообщением ошибки.
+
+```bash
+awk '/=== br-srv gost ===/{out=""} /FAILED!|UNREACHABLE!|tar: |error [0-9]+ at|[Ee]rror:|\[FAIL\]/{if ($0 !~ /command: \(/) out=out substr($0,1,250) "\n"} END{printf "%s",out}' /root/demo_isp_task3.log | tail -n 20
+```
+
 ## Проверить сайты и задание с ISP
 
 Под root на ISP скопируй строку. В выводе найди ISP WEB, ISP Docker, HQ-CLI WEB и HQ-CLI Docker. WEB ожидает HTTP 401 до ввода пароля, Docker — HTTP 2xx. Журнал на ISP: /root/task3-check.log.
