@@ -12,6 +12,22 @@ bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task2/de
 
 [Порядок выполнения, адресация и проверка задания 2](task2/README.md)
 
+### Восстановить HQ-CLI и Ansible на BR-SRV
+
+На HQ-CLI под root восстанови доменное подключение. Если пароль администратора домена отличается от учебного, задай `ADMIN_PASS` при запуске.
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/b68095f04dbd2cac3cde564c1d10f82b79c9167e/task2/demo2.sh) hq-cli domain
+```
+
+Затем проверь настоящий адрес HQ-CLI командой `ip -4 -br addr`. На BR-SRV под root обнови инвентарь Ansible и запусти проверку. На фото SSH отвечал на `192.168.1.4`. Если фактический адрес HQ-CLI другой, замени его в команде.
+
+```bash
+T2_HQ_CLI=192.168.1.4 bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/b68095f04dbd2cac3cde564c1d10f82b79c9167e/task2/demo2.sh) br-srv ansible
+```
+
+Ожидается, что HQ-CLI покажет `id` для `hquser1`, а Ansible получит `pong` от четырёх устройств.
+
 ## Задание 3 — запуск на ISP
 
 Подключи Additional.iso к BR-SRV. Нужен готовый стенд задания 2. На ISP под root выполни:
