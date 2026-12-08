@@ -416,8 +416,10 @@ br_srv_docker() {
 
 inv_cli() { awk '/^hq-cli /{for(i=1;i<=NF;i++) if($i ~ /^ansible_host=/){sub(/^ansible_host=/,"",$i); print $i; exit}}' /etc/ansible/hosts 2>/dev/null; }
 br_srv_ansible() {
-  if ! timeout 4 bash -c 'exec 3<>"/dev/tcp/$1/22"' _ "$HQ_CLI_IP" 2>/dev/null; then
-    warn "SSH недоступен на HQ-CLI $HQ_CLI_IP:22. Проверь адрес на HQ-CLI: ip -4 -br addr. Передай его через T2_HQ_CLI."
+  if ! timeout 5 bash -c 'exec 3<>"/dev/tcp/$1/22"' _ "$HQ_CLI_IP"; then
+    warn "С BR-SRV нет TCP-соединения с HQ-CLI $HQ_CLI_IP:22"
+    ip route get "$HQ_CLI_IP" >&2 || :
+    warn "На HQ-CLI проверь ip -4 -br addr, ss -lntp и ip route get $BR_SRV_IP"
     return 1
   fi
   pkg ansible sshpass || return 1
@@ -502,10 +504,17 @@ hq_cli_join() (
     if [ -z "$password" ]; then warn "Пароль пуст. Ввод в домен прерван."; return 1; fi
   fi
   log "Проверяю вход Administrator через Kerberos"
-  if ! printf '%s\n' "$password" | kinit -c "FILE:$join_tmp/krb5cc" "Administrator@$REALM"; then
-    warn "Kerberos не выдал билет. Причина в сообщении kinit выше."
+  local kinit_output
+  if ! kinit_output=$(printf '%s\n' "$password" | LC_ALL=C kinit -c "FILE:$join_tmp/krb5cc" "Administrator@$REALM" 2>&1); then
+    printf '%s\n' "$kinit_output" >&2
+    if grep -Fqi 'password expired' <<<"$kinit_output"; then
+      warn "Пароль Administrator истёк. На HQ-CLI выполни kinit -c MEMORY:task2-password Administrator@$REALM и задай новый пароль, затем повтори hq-cli domain."
+    else
+      warn "Kerberos не выдал билет. Причина в сообщении kinit выше."
+    fi
     return 1
   fi
+  [ -z "$kinit_output" ] || printf '%s\n' "$kinit_output"
   if ! system-auth write ad "$REALM" hq-cli "$WORKGROUP" administrator "$password"; then
     warn "Пароль прошёл проверку Kerberos, но system-auth не присоединил HQ-CLI. См. сообщение выше."
     return 1
