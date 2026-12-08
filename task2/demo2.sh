@@ -15,7 +15,7 @@ REALM="${REALM:-AU-TEAM.IRPO}"
 WORKGROUP="${WORKGROUP:-AU-TEAM}"
 TZONE="${TZONE:-Asia/Yekaterinburg}"        # Екатеринбург = UTC+5 (МСК+2)
 PASS="${PASS:-P@ssw0rd}"
-ADMIN_PASS="${ADMIN_PASS:-P@ssw0rd}"        # пароль administrator в Samba DC (для ввода HQ-CLI в домен)
+ADMIN_PASS="${ADMIN_PASS:-}"                # для автоматического ввода HQ-CLI в домен
 VLAN_MODE="${VLAN_MODE:-access}"            # access — VLAN-тег стоит на сетевухе ВМ в Proxmox (tag=100/200)
                                             # host   — тег вешает сама ВМ (подинтерфейсы vlan100/vlan200)
 DNS_FWD1="${DNS_FWD1:-77.88.8.7}"
@@ -416,6 +416,10 @@ br_srv_docker() {
 
 inv_cli() { awk '/^hq-cli /{for(i=1;i<=NF;i++) if($i ~ /^ansible_host=/){sub(/^ansible_host=/,"",$i); print $i; exit}}' /etc/ansible/hosts 2>/dev/null; }
 br_srv_ansible() {
+  if ! timeout 4 bash -c 'exec 3<>"/dev/tcp/$1/22"' _ "$HQ_CLI_IP" 2>/dev/null; then
+    warn "SSH недоступен на HQ-CLI $HQ_CLI_IP:22. Проверь адрес на HQ-CLI: ip -4 -br addr. Передай его через T2_HQ_CLI."
+    return 1
+  fi
   pkg ansible sshpass || return 1
   pkg_any python3-module-ansible-pylibssh python3-module-paramiko >/dev/null 2>&1 || return 1
   log "Ansible: HQ-CLI $HQ_CLI_IP:22. Для другого адреса задай T2_HQ_CLI."
@@ -472,6 +476,42 @@ hq_cli_ssh() {   # чтобы ansible с BR-SRV мог зайти на HQ-CLI
   systemctl enable --now sshd
 }
 
+hq_cli_join() (
+  command -v host >/dev/null || pkg_any bind-utils || return 1
+  command -v kinit >/dev/null || pkg krb5-kinit || return 1
+  local join_tmp password="$ADMIN_PASS"
+  join_tmp=$(mktemp -d) || return 1
+  trap 'if [ -f "$join_tmp/resolv.conf" ]; then cat "$join_tmp/resolv.conf" > /etc/resolv.conf; fi; rm -rf -- "$join_tmp"' EXIT
+  if ! host -W 2 -t SRV "_ldap._tcp.$DOMAIN" >/dev/null 2>&1 ||
+     ! host -W 2 -t SRV "_kerberos._tcp.$DOMAIN" >/dev/null 2>&1; then
+    if ! host -W 2 -t SRV "_ldap._tcp.$DOMAIN" "$BR_SRV_IP" >/dev/null 2>&1 ||
+       ! host -W 2 -t SRV "_kerberos._tcp.$DOMAIN" "$BR_SRV_IP" >/dev/null 2>&1; then
+      warn "Не найдены SRV-записи AD. Проверь DNS на BR-SRV и шаг hq-srv dnsad."
+      return 1
+    fi
+    log "На время присоединения использую DNS контроллера BR-SRV"
+    cp /etc/resolv.conf "$join_tmp/resolv.conf" || return 1
+    printf 'search %s\nnameserver %s\n' "$DOMAIN" "$BR_SRV_IP" > /etc/resolv.conf || return 1
+  fi
+
+  if [ -z "$password" ]; then
+    if ! [ -t 0 ]; then warn "Для запуска без терминала задай ADMIN_PASS"; return 1; fi
+    printf 'Пароль Administrator домена %s: ' "$REALM" >&2
+    IFS= read -rs password || return 1
+    printf '\n' >&2
+    if [ -z "$password" ]; then warn "Пароль пуст. Ввод в домен прерван."; return 1; fi
+  fi
+  log "Проверяю вход Administrator через Kerberos"
+  if ! printf '%s\n' "$password" | kinit -c "FILE:$join_tmp/krb5cc" "Administrator@$REALM"; then
+    warn "Kerberos не выдал билет. Причина в сообщении kinit выше."
+    return 1
+  fi
+  if ! system-auth write ad "$REALM" hq-cli "$WORKGROUP" administrator "$password"; then
+    warn "Пароль прошёл проверку Kerberos, но system-auth не присоединил HQ-CLI. См. сообщение выше."
+    return 1
+  fi
+)
+
 hq_cli_domain() {
   # без sssd машина может быть в домене, но не видеть его пользователей — ставим в любом случае
   rpm -q sssd-ad >/dev/null 2>&1 || pkg task-auth-ad-sssd || pkg_any sssd-ad
@@ -484,20 +524,7 @@ hq_cli_domain() {
   fi
 
   if [ -n "$need_join" ]; then
-    command -v host >/dev/null || pkg_any bind-utils
-    local tmpdns=
-    if ! host -W 2 -t SRV "_ldap._tcp.$DOMAIN" >/dev/null 2>&1; then
-      warn "SRV-записи домена через текущий DNS не видны — выполни 'hq-srv dnsad' на HQ-SRV"
-      if host -W 2 -t SRV "_ldap._tcp.$DOMAIN" "$BR_SRV_IP" >/dev/null 2>&1; then
-        warn "на время ввода в домен использую DNS контроллера $BR_SRV_IP"
-        cp /etc/resolv.conf /etc/resolv.conf.demo-bak
-        printf 'search %s\nnameserver %s\n' "$DOMAIN" "$BR_SRV_IP" > /etc/resolv.conf; tmpdns=1
-      fi
-    fi
-    local join_rc=0
-    system-auth write ad "$REALM" hq-cli "$WORKGROUP" administrator "$ADMIN_PASS" || join_rc=$?
-    if [ -n "$tmpdns" ]; then mv -f /etc/resolv.conf.demo-bak /etc/resolv.conf || return 1; fi
-    if [ "$join_rc" -ne 0 ]; then warn "Ввод в домен не удался: проверь ADMIN_PASS и DNS"; return "$join_rc"; fi
+    hq_cli_join || return 1
   fi
 
   if ! [ -s /etc/krb5.keytab ] || ! klist -k /etc/krb5.keytab >/dev/null 2>&1; then
