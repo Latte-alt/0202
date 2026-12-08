@@ -12,38 +12,6 @@ bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task2/de
 
 [Порядок выполнения, адресация и проверка задания 2](task2/README.md)
 
-### Восстановить HQ-CLI и Ansible на BR-SRV
-
-**1. На BR-SRV под root** отключи истечение пароля Administrator, если Kerberos сообщил `Password expired`. Команда сохраняет текущий пароль из задания и действует только на эту учётную запись.
-
-```bash
-samba-tool user setexpiry Administrator --noexpiry
-```
-
-**2. На HQ-CLI под root** повтори ввод в домен с тем же паролем Administrator. При успехе скрипт покажет UID и группы `hquser1`.
-
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/1f37987f20bc94acfb0e326802dabd5278b4487f/task2/demo2.sh) hq-cli domain
-```
-
-**3. На BR-SRV под root** скопируй команду целиком. Она передаёт IP HQ-CLI явно, так как на этом стенде клиент имеет адрес `192.168.1.4`, а DNS возвращал `192.168.1.2`. Если адрес клиента изменится, посмотри его командой `ip -4 -br addr` на HQ-CLI и подставь новое значение. При успехе ожидается `pong` от четырёх устройств.
-
-```bash
-T2_HQ_CLI=192.168.1.4 bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/1f37987f20bc94acfb0e326802dabd5278b4487f/task2/demo2.sh) br-srv ansible
-```
-
-Если Ansible выдаёт `UNREACHABLE` для `192.168.1.4:22`, выполни **на HQ-CLI под root** и сохрани вывод:
-
-```bash
-ip -4 -br addr
-ss -lntp | grep sshd
-ip route get 192.168.4.2
-```
-
-Ожидается адрес `192.168.1.4/28`, SSH на порту 22 и маршрут до BR-SRV. Если порт слушает, пришли строку `msg` из ошибки Ansible.
-
-Для полной настройки BR-SRV тот же параметр ставится перед командой с `br-srv 2`.
-
 ## Задание 3 — запуск на ISP
 
 Подключи Additional.iso к BR-SRV. Нужен готовый стенд задания 2. На ISP под root выполни:
