@@ -83,7 +83,7 @@ case "$role" in
     host=${HQ_SRV:-hq-srv.au-team.irpo}
     upload_config() {
       systemctl is-active systemd-journal-upload.service &&
-        grep -Fx "URL=http://$host:19532" /etc/systemd/journal-upload.conf.d/90-demo4.conf
+        grep -Fx "URL=http://$host:19532" /etc/systemd/journal-upload.conf
     }
     check '5. Служба отправки и URL HQ-SRV' upload_config
     tmp=$(mktemp -d) || exit 2

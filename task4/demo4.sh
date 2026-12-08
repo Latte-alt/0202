@@ -72,8 +72,18 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 sshcmd=(ssh -o ControlMaster=auto -o ControlPersist=60 -o "ControlPath=$tmp/ssh" -p "${SSH_PORT:-2027}" "sshuser@$host")
 "${sshcmd[@]}" 'sudo -n bash -s -- receiver' < "$0"
-mkdir -p /etc/systemd/journal-upload.conf.d
-printf '[Upload]\nURL=http://%s:19532\n' "$host" > /etc/systemd/journal-upload.conf.d/90-demo4.conf
+rm -f /etc/systemd/journal-upload.conf.d/90-demo4.conf
+if [[ -f /etc/systemd/journal-upload.conf ]]; then
+  if grep -qE '^[[:space:]]*#?[[:space:]]*URL=' /etc/systemd/journal-upload.conf; then
+    sed -i -E "s|^[[:space:]]*#?[[:space:]]*URL=.*|URL=http://$host:19532|" /etc/systemd/journal-upload.conf
+  elif grep -qFx '[Upload]' /etc/systemd/journal-upload.conf; then
+    sed -i "/^\[Upload\]$/a URL=http://$host:19532" /etc/systemd/journal-upload.conf
+  else
+    printf '\n[Upload]\nURL=http://%s:19532\n' "$host" >> /etc/systemd/journal-upload.conf
+  fi
+else
+  printf '[Upload]\nURL=http://%s:19532\n' "$host" > /etc/systemd/journal-upload.conf
+fi
 systemctl enable systemd-journal-upload.service
 systemctl restart systemd-journal-upload.service
 marker="demo4-$(cat /proc/sys/kernel/random/uuid)"

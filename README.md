@@ -37,7 +37,7 @@ curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task3/demo3-pre
 На HQ-CLI под root выполни:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/9531416d75fc16e07a07329dd1aad1cccbede4ef/task4/demo4.sh -o /root/demo4.sh && echo 'Задание 4: версия 9531416' && bash /root/demo4.sh
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task4/demo4.sh -o /root/demo4.sh && bash /root/demo4.sh
 ```
 
 Понадобится доступ с HQ-CLI по SSH к HQ-SRV под sshuser с sudo без пароля. По умолчанию скрипт использует hq-srv.au-team.irpo и порт 2027. Для другого адреса или порта задай HQ_SRV и SSH_PORT. При запросе SSH введи пароль sshuser.
@@ -61,7 +61,7 @@ sed -i 's/ALERT: \/var is over 80%\\n/ALERT: \/var is over 80%%\\n/' /usr/local/
 На **HQ-CLI под root** скопируй команду. Она проверит обе машины по SSH с теми же параметрами `HQ_SRV` и `SSH_PORT`, что и установка. Если используется свой адрес или порт, передай их и при запуске проверки.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/f7ac1fa79b46868c7b73dc4f0c459f116b1522cc/task4/check4.sh -o /root/check4.sh && bash /root/check4.sh
+curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task4/check4.sh -o /root/check4.sh && bash /root/check4.sh
 ```
 
 Проверка показывает `[OK]` или `[FAIL]` по каждому пункту. Она имитирует 80% и 81% заполнения во временном каталоге и отправляет одну контрольную запись через штатную службу журналов. Можно выполнить `bash /root/check4.sh` на HQ-SRV для локальных проверок сервера.

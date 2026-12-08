@@ -217,8 +217,8 @@ put "$cli" sd.conf
 start(){ local target=$1 daemon=$2 cfg=$3
  remote "$target" "set -e; install -d -o bacula -g bacula /var/lib/bacula /run/bacula; bacula-$daemon -t -c /etc/bacula/demo3/$cfg; mkdir -p /etc/systemd/system/bacula-$daemon.service.d; printf '[Service]\\nType=simple\\nExecStartPre=\\nExecStartPre=/usr/sbin/bacula-$daemon -t -c /etc/bacula/demo3/$cfg\\nExecStart=\\nExecStart=/usr/sbin/bacula-$daemon -f -c /etc/bacula/demo3/$cfg\\n' > /etc/systemd/system/bacula-$daemon.service.d/demo3.conf; systemctl daemon-reload; systemctl enable bacula-$daemon; if ! systemctl restart bacula-$daemon || ! systemctl is-active --quiet bacula-$daemon; then journalctl -u bacula-$daemon -n 35 --no-pager >&2; exit 1; fi"
 }
-remote "$srv" 'touch /etc/bacula/demo3/query.sql; chgrp bacula /etc/bacula/demo3/dir.conf /etc/bacula/demo3/fd.conf; chmod 640 /etc/bacula/demo3/dir.conf /etc/bacula/demo3/fd.conf'
-remote "$cli" 'chgrp bacula /etc/bacula/demo3/sd.conf && chmod 640 /etc/bacula/demo3/sd.conf'
+remote "$srv" 'touch /etc/bacula/demo3/query.sql; chgrp bacula /etc/bacula/demo3/dir.conf /etc/bacula/demo3/fd.conf /etc/bacula/demo3/console.conf /etc/bacula/demo3/irpoadmin.conf; chmod 640 /etc/bacula/demo3/dir.conf /etc/bacula/demo3/fd.conf /etc/bacula/demo3/console.conf /etc/bacula/demo3/irpoadmin.conf; install -o root -g bacula -m 640 /etc/bacula/demo3/dir.conf /etc/bacula/bacula-dir.conf; install -o root -g bacula -m 640 /etc/bacula/demo3/fd.conf /etc/bacula/bacula-fd.conf; install -o root -g bacula -m 640 /etc/bacula/demo3/console.conf /etc/bacula/bconsole.conf'
+remote "$cli" 'chgrp bacula /etc/bacula/demo3/sd.conf && chmod 640 /etc/bacula/demo3/sd.conf && install -o root -g bacula -m 640 /etc/bacula/demo3/sd.conf /etc/bacula/bacula-sd.conf'
 start "$cli" sd sd.conf
 start "$srv" fd fd.conf
 start "$srv" dir dir.conf

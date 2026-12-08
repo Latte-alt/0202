@@ -151,14 +151,15 @@ PY
   ;;
 hq-srv)
   for site in web docker; do check "4. Сертификат $site на 30 дней" cert "$site.$domain"; done
-  check '5. atop активен' systemctl is-active atop-demo3
-  check '5. Интервал 420 секунд' grep -Eq 'ExecStart=.* 420$' /etc/systemd/system/atop-demo3.service
-  check '5. Файл мониторинга содержит данные' test -s /var/log/atop/demo3.raw
+  check '5. atop активен' systemctl is-active atop
+  check '5. Интервал 420 секунд' bash -c 'grep -Eq "ExecStart=.* 420'\''?$" /etc/systemd/system/atop.service.d/demo3.conf /etc/systemd/system/atop.service 2>/dev/null && grep -Eq "^(LOG)?INTERVAL=420$" /etc/sysconfig/atop /etc/default/atop 2>/dev/null'
+  check '5. Файл мониторинга содержит данные' bash -c 'test -s "/var/log/atop/atop_$(date +%Y%m%d)"'
   check '6. Опубликованная очередь CUPS' lpstat -v "$queue"
   check '8. SSH jail' fail2ban-client status sshd
   check '8. Порт SSH, три ошибки, бан 60 секунд' jail
   check '9. Director и агент' bash -c 'systemctl is-active bacula-dir && systemctl is-active bacula-fd'
   check '9. irpoadmin видит план HQ-SRV-etc' bash -o pipefail -c 'printf ".jobs\n" | timeout 15 bconsole -c /etc/bacula/demo3/irpoadmin.conf | grep -w HQ-SRV-etc'
+  check '9. Штатная bconsole подключается к irpo-dir' bash -o pipefail -c 'printf ".jobs\n" | timeout 15 bconsole | grep -w HQ-SRV-etc'
   check '9. План включает /etc' grep -Eq '^[[:space:]]*File[[:space:]]*=[[:space:]]*/etc[[:space:]]*$' /etc/bacula/demo3/dir.conf
   check '9. Копия /etc и результаты ранее выполненного восстановления' backup
   ;;

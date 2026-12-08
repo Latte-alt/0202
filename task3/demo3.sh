@@ -319,24 +319,61 @@ hq_cli_trust() {
   chmod 644 "$dest"; update-ca-trust extract
   warn 'Restart browser; if it uses a separate NSS trust store, import the same root CA in browser settings.'
 }
-# 5. A dedicated atop unit ensures a 420-second interval regardless of distro defaults.
+# 5. Configure standard atop.service with a 420-second interval and daily log file.
 hq_srv_atop() {
   need atop atop
-  local bin; bin=$(command -v atop)
+  local bin cfg found=0
+  bin=$(command -v atop)
   mkdir -p /var/log/atop
-  systemctl disable --now atop.service 2>/dev/null || :
+  systemctl disable --now atop-demo3.service 2>/dev/null || :
+  rm -f /etc/systemd/system/atop-demo3.service
   systemctl disable --now atop-rotate.timer 2>/dev/null || :
-  cat > /etc/systemd/system/atop-demo3.service <<UNIT
-[Unit]
-Description=Atop continuous monitoring every 420 seconds
+  for cfg in /etc/sysconfig/atop /etc/default/atop; do
+    if [[ -f $cfg ]]; then
+      found=1
+      if grep -qE '^[[:space:]]*#?[[:space:]]*LOGINTERVAL=' "$cfg"; then
+        sed -i -E 's/^[[:space:]]*#?[[:space:]]*LOGINTERVAL=.*/LOGINTERVAL=420/' "$cfg"
+      elif grep -qE '^[[:space:]]*#?[[:space:]]*INTERVAL=' "$cfg"; then
+        sed -i -E 's/^[[:space:]]*#?[[:space:]]*INTERVAL=.*/INTERVAL=420/' "$cfg"
+      else
+        printf 'LOGINTERVAL=420\n' >> "$cfg"
+      fi
+    fi
+  done
+  if (( found == 0 )); then
+    mkdir -p /etc/sysconfig
+    printf 'LOGINTERVAL=420\nLOGPATH=/var/log/atop\n' > /etc/sysconfig/atop
+  fi
+  if systemctl cat atop.service >/dev/null 2>&1; then
+    mkdir -p /etc/systemd/system/atop.service.d
+    cat > /etc/systemd/system/atop.service.d/demo3.conf <<UNIT
 [Service]
 Type=simple
-ExecStart=$bin -w /var/log/atop/demo3.raw 420
+ExecStartPre=
+ExecStart=
+ExecStart=/bin/sh -c 'exec $bin -a -w /var/log/atop/atop_\$(date +%%Y%%m%%d) 420'
 Restart=on-failure
+UNIT
+  else
+    cat > /etc/systemd/system/atop.service <<UNIT
+[Unit]
+Description=Atop advanced performance monitor
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'exec $bin -a -w /var/log/atop/atop_\$(date +%%Y%%m%%d) 420'
+Restart=on-failure
+
 [Install]
 WantedBy=multi-user.target
 UNIT
-  systemctl daemon-reload; systemctl enable --now atop-demo3.service; systemctl restart atop-demo3.service
+  fi
+  systemctl daemon-reload
+  systemctl enable --now atop.service
+  systemctl restart atop.service
+  sleep 2
+  systemctl is-active --quiet atop.service
 }
 # 6. PDF printer shared across routed lab subnets.
 hq_srv_cups() {
@@ -426,8 +463,8 @@ hq_srv_check() {
     chk "CA signed certificate for $h" openssl verify -CAfile "$CA/ca.crt" -verify_hostname "$h" "$CA/$h.crt"
     if [[ -f $CA/$h.crt ]]; then openssl x509 -in "$CA/$h.crt" -noout -dates; fi
   done
-  chk 'atop active' systemctl is-active --quiet atop-demo3
-  chk 'atop interval 420 s' grep -Eq 'ExecStart=.* 420$' /etc/systemd/system/atop-demo3.service
+  chk 'atop active' systemctl is-active --quiet atop.service
+  chk 'atop interval 420 s' bash -c 'grep -Eq "ExecStart=.* 420'\''?$" /etc/systemd/system/atop.service.d/demo3.conf /etc/systemd/system/atop.service 2>/dev/null && grep -Eq "^(LOG)?INTERVAL=420$" /etc/sysconfig/atop /etc/default/atop 2>/dev/null'
   chk 'CUPS active' systemctl is-active --quiet cups
   chk 'PDF printer available' lpstat -p "$QUEUE"
   chk 'fail2ban active' systemctl is-active --quiet fail2ban
@@ -888,8 +925,8 @@ put "$cli" sd.conf
 start(){ local target=$1 daemon=$2 cfg=$3
  remote "$target" "set -e; install -d -o bacula -g bacula /var/lib/bacula /run/bacula; bacula-$daemon -t -c /etc/bacula/demo3/$cfg; mkdir -p /etc/systemd/system/bacula-$daemon.service.d; printf '[Service]\\nType=simple\\nExecStartPre=\\nExecStartPre=/usr/sbin/bacula-$daemon -t -c /etc/bacula/demo3/$cfg\\nExecStart=\\nExecStart=/usr/sbin/bacula-$daemon -f -c /etc/bacula/demo3/$cfg\\n' > /etc/systemd/system/bacula-$daemon.service.d/demo3.conf; systemctl daemon-reload; systemctl enable bacula-$daemon; if ! systemctl restart bacula-$daemon || ! systemctl is-active --quiet bacula-$daemon; then journalctl -u bacula-$daemon -n 35 --no-pager >&2; exit 1; fi"
 }
-remote "$srv" 'touch /etc/bacula/demo3/query.sql; chgrp bacula /etc/bacula/demo3/dir.conf /etc/bacula/demo3/fd.conf; chmod 640 /etc/bacula/demo3/dir.conf /etc/bacula/demo3/fd.conf'
-remote "$cli" 'chgrp bacula /etc/bacula/demo3/sd.conf && chmod 640 /etc/bacula/demo3/sd.conf'
+remote "$srv" 'touch /etc/bacula/demo3/query.sql; chgrp bacula /etc/bacula/demo3/dir.conf /etc/bacula/demo3/fd.conf /etc/bacula/demo3/console.conf /etc/bacula/demo3/irpoadmin.conf; chmod 640 /etc/bacula/demo3/dir.conf /etc/bacula/demo3/fd.conf /etc/bacula/demo3/console.conf /etc/bacula/demo3/irpoadmin.conf; install -o root -g bacula -m 640 /etc/bacula/demo3/dir.conf /etc/bacula/bacula-dir.conf; install -o root -g bacula -m 640 /etc/bacula/demo3/fd.conf /etc/bacula/bacula-fd.conf; install -o root -g bacula -m 640 /etc/bacula/demo3/console.conf /etc/bacula/bconsole.conf'
+remote "$cli" 'chgrp bacula /etc/bacula/demo3/sd.conf && chmod 640 /etc/bacula/demo3/sd.conf && install -o root -g bacula -m 640 /etc/bacula/demo3/sd.conf /etc/bacula/bacula-sd.conf'
 start "$cli" sd sd.conf
 start "$srv" fd fd.conf
 start "$srv" dir dir.conf
@@ -1039,7 +1076,7 @@ main() {
   local report="/root/report_${ROLE}_task3_${STEP}.txt"
   { date -Is; hostname; ip -brief a; case "$ROLE" in
     isp) systemctl is-active nginx || :; nginx -t 2>&1 || :;;
-    hq-srv) systemctl is-active atop-demo3 cups fail2ban || :; lpstat -v || :; fail2ban-client status sshd || :;;
+    hq-srv) systemctl is-active atop cups fail2ban || :; lpstat -v || :; fail2ban-client status sshd || :;;
     br-srv) samba-tool user list || :; find /etc/ansible/PC-INFO -maxdepth 1 -type f -name '*.yml' 2>/dev/null || :;;
     hq-cli) lpstat -d || :;;
   esac; } > "$report" 2>&1
