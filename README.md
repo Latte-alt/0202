@@ -14,25 +14,25 @@ bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/main/task2/de
 
 ### Восстановить HQ-CLI и Ansible на BR-SRV
 
-**1. На HQ-CLI под root** восстанови присоединение к домену. Если Kerberos вывел `Password expired. You must change it now.`, сначала выполни в терминале:
+**1. На BR-SRV под root** отключи истечение пароля Administrator, если Kerberos сообщил `Password expired`. Команда сохраняет текущий пароль из задания и действует только на эту учётную запись.
 
 ```bash
-kinit -c MEMORY:task2-password Administrator@AU-TEAM.IRPO
+samba-tool user setexpiry Administrator --noexpiry
 ```
 
-Введи старый пароль, затем новый дважды. После смены пароля повтори ввод в домен и введи уже **новый пароль Administrator**. При успехе скрипт покажет UID и группы `hquser1`.
+**2. На HQ-CLI под root** повтори ввод в домен с тем же паролем Administrator. При успехе скрипт покажет UID и группы `hquser1`.
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/c96b600cabc759f3d195e6ce0745b0a97d5b569b/task2/demo2.sh) hq-cli domain
+bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/1f37987f20bc94acfb0e326802dabd5278b4487f/task2/demo2.sh) hq-cli domain
 ```
 
-**2. На BR-SRV под root** скопируй команду целиком. Она передаёт IP HQ-CLI явно, так как на этом стенде клиент имеет адрес `192.168.1.4`, а DNS возвращал `192.168.1.2`. Если адрес клиента изменится, посмотри его командой `ip -4 -br addr` на HQ-CLI и подставь новое значение. При успехе ожидается `pong` от четырёх устройств.
+**3. На BR-SRV под root** скопируй команду целиком. Она передаёт IP HQ-CLI явно, так как на этом стенде клиент имеет адрес `192.168.1.4`, а DNS возвращал `192.168.1.2`. Если адрес клиента изменится, посмотри его командой `ip -4 -br addr` на HQ-CLI и подставь новое значение. При успехе ожидается `pong` от четырёх устройств.
 
 ```bash
-T2_HQ_CLI=192.168.1.4 bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/c96b600cabc759f3d195e6ce0745b0a97d5b569b/task2/demo2.sh) br-srv ansible
+T2_HQ_CLI=192.168.1.4 bash <(curl -fsSL https://raw.githubusercontent.com/latte-alt/0202/1f37987f20bc94acfb0e326802dabd5278b4487f/task2/demo2.sh) br-srv ansible
 ```
 
-Если BR-SRV пишет, что с `192.168.1.4:22` нет TCP-соединения, выполни **на HQ-CLI под root** и сохрани вывод:
+Если Ansible выдаёт `UNREACHABLE` для `192.168.1.4:22`, выполни **на HQ-CLI под root** и сохрани вывод:
 
 ```bash
 ip -4 -br addr
@@ -40,7 +40,7 @@ ss -lntp | grep sshd
 ip route get 192.168.4.2
 ```
 
-Ожидается адрес `192.168.1.4/28`, SSH на порту 22 и маршрут до BR-SRV. Если порт слушает, сравни маршрут HQ-CLI с маршрутом, который выведет скрипт на BR-SRV.
+Ожидается адрес `192.168.1.4/28`, SSH на порту 22 и маршрут до BR-SRV. Если порт слушает, пришли строку `msg` из ошибки Ansible.
 
 Для полной настройки BR-SRV тот же параметр ставится перед командой с `br-srv 2`.
 
