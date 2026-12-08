@@ -373,7 +373,7 @@ hq_srv_dnsad() {   # пересылка запросов домена Samba (SRV
     || warn "SRV всё ещё не резолвится (если bind с dnssec-validation — поставь 'dnssec-validation no;' в options.conf)"
 }
 
-br_srv_2() { br_srv_ntp; br_srv_samba; br_srv_docker; br_srv_ansible
+br_srv_2() { br_srv_ntp; br_srv_samba; br_srv_docker; br_srv_ansible || return 1
   report "samba-tool user list" "samba-tool group listmembers hq" "samba-tool domain passwordsettings show" \
          "chronyc sources" "docker ps" "docker images" "cat /etc/ansible/hosts" "cat /etc/ansible/ansible.cfg" \
          "cd /etc/ansible && ansible all -m ping"; }
@@ -414,42 +414,19 @@ br_srv_docker() {
     || warn "8080 не отвечает — посмотри /root/testapp/compose.yaml (ports: \"8080:...\")"
 }
 
-# открыт ли порт: /dev/tcp, а если не вышло — ssh-keyscan (для SSH-портов)
-tcp_open() {
-  timeout 2 bash -c "</dev/tcp/$1/$2" 2>/dev/null && return 0
-  command -v ssh-keyscan >/dev/null && ssh-keyscan -T 3 -p "$2" "$1" 2>/dev/null | grep -q .
-}
 inv_cli() { awk '/^hq-cli /{for(i=1;i<=NF;i++) if($i ~ /^ansible_host=/){sub(/^ansible_host=/,"",$i); print $i; exit}}' /etc/ansible/hosts 2>/dev/null; }
-
-find_cli() {  # адрес HQ-CLI с открытым SSH: инвентарь ansible -> DNS -> перебор сети HQ-CLI (кроме шлюза .1)
-  local a b c d n i x cand pfx=${HQ_CLI_NET#*/} inv
-  inv=$(inv_cli)
-  for cand in $inv "$HQ_CLI_IP"; do
-    tcp_open "$cand" 22 && { echo "$cand"; return 0; }
-  done
-  IFS=. read -r a b c d <<<"${HQ_CLI_NET%/*}"; n=$(( (a<<24)|(b<<16)|(c<<8)|d ))
-  for (( i=2; i < (1<<(32-pfx)) - 1; i++ )); do
-    x=$((n+i)); cand="$((x>>24&255)).$((x>>16&255)).$((x>>8&255)).$((x&255))"
-    tcp_open "$cand" 22 && { echo "$cand"; return 0; }
-  done
-  return 1
-}
-
 br_srv_ansible() {
-  local cli
-  if cli=$(find_cli); then
-    [ "$cli" = "$HQ_CLI_IP" ] || warn "в DNS hq-cli = $HQ_CLI_IP, но SSH отвечает на $cli — беру $cli"
-    HQ_CLI_IP=$cli
-  else
-    warn "HQ-CLI с открытым SSH (порт 22) не найден в $HQ_CLI_NET — выполни 'hq-cli ssh' на HQ-CLI"
-  fi
-  pkg ansible sshpass
-  pkg_any python3-module-ansible-pylibssh python3-module-paramiko >/dev/null 2>&1
+  pkg ansible sshpass || return 1
+  pkg_any python3-module-ansible-pylibssh python3-module-paramiko >/dev/null 2>&1 || return 1
+  log "Ansible: HQ-CLI $HQ_CLI_IP:22. Для другого адреса задай T2_HQ_CLI."
   mkdir -p /etc/ansible
   cat > /etc/ansible/hosts <<EOF
 [hq]
 hq-srv ansible_host=$HQ_SRV_IP ansible_port=2027 ansible_user=sshuser ansible_password=$PASS
 hq-cli ansible_host=$HQ_CLI_IP ansible_port=22 ansible_user=sshuser ansible_password=$PASS
+
+[hq:vars]
+ansible_python_interpreter=/usr/bin/python3
 
 [routers]
 hq-rtr ansible_host=$HQ_RTR_IP
@@ -475,11 +452,14 @@ localhost_warning = False
 command_timeout = 30
 connect_timeout = 30
 EOF
-  cd /etc/ansible && ansible all -m ping
-  cd - >/dev/null
+  (
+    cd /etc/ansible || exit 1
+    ansible hq -b -m raw -a 'if ! /usr/bin/python3 -c "import json" 2>/dev/null; then apt-get update && apt-get install -y python3 && /usr/bin/python3 -c "import json"; fi' || exit 1
+    ansible all -m ping
+  )
 }
 
-hq_cli_2() { hq_cli_ntp; hq_cli_ssh; hq_cli_domain; hq_cli_sudo; hq_cli_nfs; hq_cli_yandex
+hq_cli_2() { hq_cli_ntp; hq_cli_ssh; hq_cli_domain || return 1; hq_cli_sudo; hq_cli_nfs; hq_cli_yandex
   report "realm list 2>/dev/null; cat /etc/krb5.conf | head -20" "id hquser1" "cat /etc/sudoers.d/hq" \
          "grep nfs /etc/fstab" "df -h /mnt/nfs" "chronyc sources" "rpm -qa | grep -i yandex"; }
 
@@ -498,8 +478,9 @@ hq_cli_domain() {
   rpm -q sssd-ad >/dev/null 2>&1 || warn "sssd-ad не установился — пользователи домена не будут видны"
 
   local need_join=1
-  if system-auth status 2>/dev/null | grep -qi "^ad" && [ -s /etc/sssd/sssd.conf ]; then
-    need_join=; log "HQ-CLI уже в домене: $(system-auth status | head -1)"
+  if system-auth status 2>/dev/null | grep -qi "^ad" && [ -s /etc/sssd/sssd.conf ] &&
+      [ -s /etc/krb5.keytab ] && klist -k /etc/krb5.keytab >/dev/null 2>&1; then
+    need_join=; log "HQ-CLI: профиль домена и keytab найдены: $(system-auth status | head -1)"
   fi
 
   if [ -n "$need_join" ]; then
@@ -513,18 +494,27 @@ hq_cli_domain() {
         printf 'search %s\nnameserver %s\n' "$DOMAIN" "$BR_SRV_IP" > /etc/resolv.conf; tmpdns=1
       fi
     fi
-    system-auth write ad "$REALM" hq-cli "$WORKGROUP" administrator "$ADMIN_PASS" \
-      && log "HQ-CLI введён в домен $REALM" || warn "ввод в домен не удался — проверь ADMIN_PASS и DNS"
-    [ -n "$tmpdns" ] && mv -f /etc/resolv.conf.demo-bak /etc/resolv.conf
+    local join_rc=0
+    system-auth write ad "$REALM" hq-cli "$WORKGROUP" administrator "$ADMIN_PASS" || join_rc=$?
+    if [ -n "$tmpdns" ]; then mv -f /etc/resolv.conf.demo-bak /etc/resolv.conf || return 1; fi
+    if [ "$join_rc" -ne 0 ]; then warn "Ввод в домен не удался: проверь ADMIN_PASS и DNS"; return "$join_rc"; fi
   fi
 
-  systemctl enable sssd >/dev/null 2>&1; systemctl restart sssd; sss_cache -E 2>/dev/null; sleep 3
-  if id administrator >/dev/null 2>&1; then
-    log "пользователи домена видны: $(id administrator | cut -c1-80)"
-    if id hquser1 >/dev/null 2>&1; then log "$(id hquser1)"
-    else warn "hquser1 в домене нет — выполни 'br-srv samba' на BR-SRV, потом здесь: sss_cache -E; id hquser1"; fi
+  if ! [ -s /etc/krb5.keytab ] || ! klist -k /etc/krb5.keytab >/dev/null 2>&1; then
+    warn "После ввода в домен нет читаемого /etc/krb5.keytab"
+    return 1
+  fi
+  systemctl enable sssd || return 1
+  if ! systemctl restart sssd; then
+    journalctl -u sssd -b -n 25 --no-pager -l
+    return 1
+  fi
+  sss_cache -E 2>/dev/null || :
+  if id "hquser1@$DOMAIN" || id hquser1; then
+    log "HQ-CLI видит пользователя hquser1"
   else
-    warn "пользователи домена не видны — пришли вывод: system-auth status; systemctl status sssd --no-pager"
+    warn "hquser1 не найден. Проверь учётку на BR-SRV и журнал SSSD на HQ-CLI."
+    return 1
   fi
 }
 
@@ -681,7 +671,7 @@ br_srv_checkall() {
   echo; echo -e "\e[1;35m######## HQ-SRV ($HQ_SRV_IP) ########\e[0m"
   sshpass -p "$PASS" ssh "${o[@]}" -p 2027 "sshuser@$HQ_SRV_IP" "sudo bash -s -- hq-srv check" < $f || warn "не зашёл на HQ-SRV по SSH"
   cli=$(inv_cli)                                   # адрес, по которому ansible уже отвечает pong
-  [ -n "$cli" ] || cli=$(find_cli) || cli=$HQ_CLI_IP
+  cli=${T2_HQ_CLI:-${cli:-$HQ_CLI_IP}}
   echo; echo -e "\e[1;35m######## HQ-CLI ($cli) ########\e[0m"
   sshpass -p "$PASS" ssh "${o[@]}" -p 22 "sshuser@$cli" "sudo bash -s -- hq-cli check" < $f || warn "не зашёл на HQ-CLI по SSH"
   echo; echo "Осталось проверить на ISP:  bash <(curl -fsSL \"$RAW/demo2.sh\") isp check"
@@ -725,6 +715,8 @@ main() {
   declare -F "$fn" >/dev/null || usage
   log "=== $ROLE : $STEP ==="
   { case "$STEP" in tz) ;; *) t2_plan ;; esac; "$fn"; } 2>&1 | tee -a "/root/demo_${ROLE}.log"
+  local rc=${PIPESTATUS[0]}
+  if [ "$rc" -ne 0 ]; then warn "$ROLE $STEP: ошибка, см. /root/demo_${ROLE}.log"; return "$rc"; fi
   log "=== готово: $ROLE $STEP  (лог: /root/demo_${ROLE}.log) ==="
   case "$STEP" in check*) ;; *) clear_history ;; esac
 }
