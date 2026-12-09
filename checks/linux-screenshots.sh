@@ -295,9 +295,9 @@ echo "NFS write OK" > "$file" && cat "$file"'
         pause
         new_frame
         run bash -c 'leaf=$(awk '\''$1=="ssl_certificate"{sub(/;$/,"",$2);print $2;exit}'\'' /etc/nginx/sites-enabled.d/demo3.conf); ca=${leaf%/*}/ca.crt
-curl -sS -o /dev/null -w "web HTTP %{http_code}\n" --resolve "web.au-team.irpo:443:${BR_RTR_WAN:-172.16.2.1}" --cacert "$ca" https://web.au-team.irpo/ || true
-openssl s_client -engine gost -connect "${BR_RTR_WAN:-172.16.2.1}:443" -servername web.au-team.irpo -tls1_2 -cipher GOST2012-GOST8912-GOST8912 -CAfile "$ca" -brief </dev/null 2>&1 | head -n 8
-openssl s_client -engine gost -connect "${HQ_RTR_WAN:-172.16.1.1}:443" -servername docker.au-team.irpo -tls1_2 -cipher GOST2012-GOST8912-GOST8912 -CAfile "$ca" -brief </dev/null 2>&1 | head -n 8'
+curl -sS -o /dev/null -w "web HTTP %{http_code}\n" --resolve "web.au-team.irpo:443:${ISP_BR:-172.16.2.1}" --cacert "$ca" https://web.au-team.irpo/ || true
+openssl s_client -engine gost -connect "${ISP_BR:-172.16.2.1}:443" -servername web.au-team.irpo -tls1_2 -cipher GOST2012-GOST8912-GOST8912 -CAfile "$ca" -brief </dev/null 2>&1 | head -n 8
+openssl s_client -engine gost -connect "${ISP_HQ:-172.16.1.1}:443" -servername docker.au-team.irpo -tls1_2 -cipher GOST2012-GOST8912-GOST8912 -CAfile "$ca" -brief </dev/null 2>&1 | head -n 8'
         pause
         ;;
     '3 br-srv')
@@ -319,7 +319,13 @@ openssl s_client -engine gost -connect "${HQ_RTR_WAN:-172.16.1.1}:443" -serverna
 done'
         pause
         new_frame
-        run bash -c 'systemctl status atop --no-pager -l 2>/dev/null | head -n 12 || systemctl status atop-demo3 --no-pager -l | head -n 12'
+        if systemctl is-active -q atop.service; then
+            run bash -c 'systemctl status atop.service --no-pager -l | head -n 12'
+        elif systemctl is-active -q atop-demo3.service; then
+            run bash -c 'systemctl status atop-demo3.service --no-pager -l | head -n 12'
+        else
+            run bash -c 'systemctl status atop.service --no-pager -l | head -n 12'
+        fi
         run bash -c 'grep -E "^(LOG)?INTERVAL=" /etc/sysconfig/atop /etc/default/atop 2>/dev/null || true'
         run ls -lh /var/log/atop/
         pause
