@@ -7,14 +7,18 @@ usage() {
         'Запуск: bash linux-screenshots.sh ЗАДАНИЕ МАШИНА' \
         '1: isp br-fw hq-srv br-srv hq-cli' \
         '2: isp hq-srv br-srv hq-cli hq-cli-user' \
-        'Для hq-cli-user сначала войди на HQ-CLI доменным пользователем hquser1.' \
+        '3: isp br-srv hq-srv hq-cli hq-cli-user' \
+        '4: hq-cli hq-srv' \
+        'Для hq-cli-user сначала войди на HQ-CLI доменным пользователем (для 2 — hquser1, для 3 — из users.csv).' \
         'Для остальных ролей открой терминал root на соответствующей машине.' \
         'Адреса можно переопределить через HQ_SRV_IP, BR_SRV_IP, HQ_RTR_WAN и BR_RTR_WAN.'
 }
 
 case "${1:-} ${2:-}" in
     '1 isp'|'1 br-fw'|'1 hq-srv'|'1 br-srv'|'1 hq-cli'|\
-    '2 isp'|'2 hq-srv'|'2 br-srv'|'2 hq-cli'|'2 hq-cli-user') ;;
+    '2 isp'|'2 hq-srv'|'2 br-srv'|'2 hq-cli'|'2 hq-cli-user'|\
+    '3 isp'|'3 br-srv'|'3 hq-srv'|'3 hq-cli'|'3 hq-cli-user'|\
+    '4 hq-cli'|'4 hq-srv') ;;
     '--help ' | '-h ') usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -23,10 +27,15 @@ task=$1
 role=$2
 if [[ $role == hq-cli-user ]]; then
     account=$(id -un)
-    case "${account,,}" in
-        hquser1|hquser1@*|*\\hquser1) ;;
-        *) printf 'Войди как hquser1. Текущая учётная запись: %s\n' "$account" >&2; exit 2 ;;
-    esac
+    if [[ $task == 2 ]]; then
+        case "${account,,}" in
+            hquser1|hquser1@*|*\\hquser1) ;;
+            *) printf 'Войди как hquser1. Текущая учётная запись: %s\n' "$account" >&2; exit 2 ;;
+        esac
+    elif (( EUID == 0 )); then
+        printf 'Войди на HQ-CLI под импортированным доменным пользователем.\n' >&2
+        exit 2
+    fi
 elif (( EUID != 0 )); then
     printf 'Открой терминал root командой su - и повтори запуск.\n' >&2
     exit 2
@@ -277,6 +286,107 @@ echo "NFS write OK" > "$file" && cat "$file"'
         run sudo -n grep '^root:' /etc/passwd
         run sudo -n id
         run sudo -n ls /root
+        pause
+        ;;
+    '3 isp')
+        new_frame
+        run systemctl is-active nginx
+        run grep -E 'server_name|proxy_pass|auth_basic|ssl_certificate|ssl_ciphers' /etc/nginx/sites-enabled.d/demo3.conf
+        pause
+        new_frame
+        run bash -c 'leaf=$(awk '\''$1=="ssl_certificate"{sub(/;$/,"",$2);print $2;exit}'\'' /etc/nginx/sites-enabled.d/demo3.conf); ca=${leaf%/*}/ca.crt
+curl -sS -o /dev/null -w "web HTTP %{http_code}\n" --resolve "web.au-team.irpo:443:${BR_RTR_WAN:-172.16.2.1}" --cacert "$ca" https://web.au-team.irpo/ || true
+openssl s_client -engine gost -connect "${BR_RTR_WAN:-172.16.2.1}:443" -servername web.au-team.irpo -tls1_2 -cipher GOST2012-GOST8912-GOST8912 -CAfile "$ca" -brief </dev/null 2>&1 | head -n 8
+openssl s_client -engine gost -connect "${HQ_RTR_WAN:-172.16.1.1}:443" -servername docker.au-team.irpo -tls1_2 -cipher GOST2012-GOST8912-GOST8912 -CAfile "$ca" -brief </dev/null 2>&1 | head -n 8'
+        pause
+        ;;
+    '3 br-srv')
+        new_frame
+        run head -n 10 /root/demo3-import/users.csv
+        run bash -c 'samba-tool user list | sort'
+        pause
+        new_frame
+        run ls -la /etc/ansible /etc/ansible/PC-INFO
+        run head -n 20 /etc/ansible/PC-INFO/*.yml
+        pause
+        ;;
+    '3 hq-srv')
+        new_frame
+        run bash -c 'for h in web.au-team.irpo docker.au-team.irpo; do
+  echo "=== $h ==="
+  openssl x509 -in "/root/demo3-ca-gost/$h.crt" -noout -subject -issuer -dates
+  openssl verify -engine gost -CAfile /root/demo3-ca-gost/ca.crt "/root/demo3-ca-gost/$h.crt"
+done'
+        pause
+        new_frame
+        run bash -c 'systemctl status atop --no-pager -l 2>/dev/null | head -n 12 || systemctl status atop-demo3 --no-pager -l | head -n 12'
+        run bash -c 'grep -E "^(LOG)?INTERVAL=" /etc/sysconfig/atop /etc/default/atop 2>/dev/null || true'
+        run ls -lh /var/log/atop/
+        pause
+        new_frame
+        run systemctl is-active cups
+        run lpstat -v
+        run bash -c 'lpstat -W completed -o PDF | tail -n 5'
+        pause
+        new_frame
+        run systemctl is-active fail2ban
+        run fail2ban-client status sshd
+        run bash -c 'echo "maxretry=$(fail2ban-client get sshd maxretry) bantime=$(fail2ban-client get sshd bantime)"'
+        pause
+        new_frame
+        run systemctl is-active bacula-dir bacula-fd
+        run bash -c 'printf ".jobs\nlist jobs\nquit\n" | bconsole -c /etc/bacula/demo3/irpoadmin.conf'
+        run bash -c 'for f in /var/tmp/irpo-restore.*/etc/hosts; do [ -f "$f" ] && echo "$f" && cmp -s /etc/hosts "$f" && echo "OK: совпадает"; done'
+        pause
+        ;;
+    '3 hq-cli')
+        new_frame
+        run bash -c 'ls -l /etc/pki/ca-trust/source/anchors/au-team-demo3*.crt 2>/dev/null || true'
+        run bash -c 'if [ -x /opt/cprocsp/bin/amd64/certmgr ]; then /opt/cprocsp/bin/amd64/certmgr -list -store mRoot | head -n 20; fi'
+        pause
+        new_frame
+        run lpstat -d
+        run bash -c 'printf "Test PDF print from HQ-CLI\n" | lp'
+        pause
+        new_frame
+        run systemctl is-active bacula-sd
+        run ls -lh /backup/
+        run bash -c 'lsattr /backup/.protected/irpo-*'
+        pause
+        ;;
+    '3 hq-cli-user')
+        new_frame
+        run whoami
+        run id
+        pause
+        printf 'Открой Яндекс Браузер: https://web.au-team.irpo/ и https://docker.au-team.irpo/ и сними скриншоты.\n'
+        ;;
+    '4 hq-cli')
+        new_frame
+        run bash -c 'grep -Ev "^[[:space:]]*(#|$)" /etc/systemd/journal-upload.conf /etc/systemd/journal-upload.conf.d/*.conf 2>/dev/null || true'
+        run bash -c 'systemctl status systemd-journal-upload --no-pager -l | head -n 12'
+        run logger -t demo4-report 'test from HQ-CLI'
+        pause
+        ;;
+    '4 hq-srv')
+        new_frame
+        run id auditor1
+        run stat -c '%A %a %U:%G %n' /opt/audit_data
+        run getfacl /opt/audit_data
+        pause
+        new_frame
+        run cat /usr/local/bin/check_disk.sh
+        run bash -c 'systemctl status check_disk.timer --no-pager -l | head -n 12'
+        run systemctl list-timers check_disk.timer --no-pager
+        pause
+        new_frame
+        run cat /etc/security/limits.d/90-auditor1.conf
+        run su -s /bin/bash - auditor1 -c 'echo "soft=$(ulimit -Sn) hard=$(ulimit -Hn)"'
+        pause
+        new_frame
+        run bash -c 'systemctl status systemd-journal-remote.socket --no-pager -l | head -n 12'
+        run ls -la /var/log/remote_journals/
+        run journalctl -D /var/log/remote_journals -t demo4-report --no-pager -n 5
         pause
         ;;
 esac

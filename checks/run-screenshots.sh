@@ -7,6 +7,8 @@ usage() {
 Запуск на HQ-CLI: bash run-screenshots.sh ЗАДАНИЕ [МАШИНА]
 1: hq-cli hq-srv br-srv hq-rtr br-rtr isp br-fw
 2: hq-cli hq-srv br-srv hq-rtr br-rtr isp hq-cli-user
+3: isp br-srv hq-srv hq-cli hq-cli-user
+4: hq-cli hq-srv
 
 Без имени машины запускаются все проверки выбранного задания.
 Enter — начать машину, s — пропустить, q — выйти.
@@ -22,6 +24,8 @@ only=${2:-}
 case "$task" in
     1) roles=(hq-cli hq-srv br-srv hq-rtr br-rtr isp br-fw) ;;
     2) roles=(hq-cli hq-srv br-srv hq-rtr br-rtr isp hq-cli-user) ;;
+    3) roles=(isp br-srv hq-srv hq-cli hq-cli-user) ;;
+    4) roles=(hq-cli hq-srv) ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -36,7 +40,7 @@ if [[ ! -t 0 || ! -t 1 ]]; then
 fi
 
 # The two helpers are versioned together. Prefer the local copies in a checkout.
-base=https://raw.githubusercontent.com/Latte-alt/0202/9bf3bcb42d4639a948430999865115b44b0ee7df/checks
+base=https://raw.githubusercontent.com/Latte-alt/0202/main/checks
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if [[ -r $source_dir/linux-screenshots.sh && -r $source_dir/ecorouter-screenshots.py ]]; then
     helpers=$source_dir
@@ -70,11 +74,19 @@ linux_local() {
     local cmd
     cmd=$(linux_command "$1" "$(cat -- "$helpers/linux-screenshots.sh")")
     if [[ $1 == hq-cli-user ]]; then
-        if (( EUID == 0 )); then
-            printf 'Войди на этой же машине как hquser1 и запусти linux-screenshots.sh 2 hq-cli-user.\n'
-            return 1
+        if [[ $task == 2 ]]; then
+            if (( EUID == 0 )); then
+                printf 'Войди на этой же машине как hquser1 и запусти linux-screenshots.sh 2 hq-cli-user.\n'
+                return 1
+            fi
+            if [[ ${USER:-} == hquser1 ]]; then bash -c "$cmd"; else su - hquser1 -c "$cmd"; fi
+        else
+            if (( EUID == 0 )); then
+                printf 'Войди на HQ-CLI под импортированным доменным пользователем и запусти linux-screenshots.sh 3 hq-cli-user.\n'
+                return 1
+            fi
+            bash -c "$cmd"
         fi
-        if [[ ${USER:-} == hquser1 ]]; then bash -c "$cmd"; else su - hquser1 -c "$cmd"; fi
     elif (( EUID == 0 )); then
         bash -c "$cmd"
     elif command -v sudo >/dev/null && sudo -n true >/dev/null 2>&1; then
